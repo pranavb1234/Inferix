@@ -7,6 +7,7 @@ from queue import Empty, Full, Queue
 from threading import Thread
 from typing import Any
 
+from inferix.cuda_decode import CudaDecode
 from inferix.paged_cache import PagePool
 from inferix.runtime import GenerationRequest, GenerationResult, QwenRuntime
 
@@ -36,11 +37,20 @@ class Sequence:
 class BatchedRuntime(QwenRuntime):
     """One model worker admits requests between successive batched decode steps."""
 
-    def __init__(self, config, batch_size: int, queue_size: int, *, paged: bool = False) -> None:
+    def __init__(
+        self,
+        config,
+        batch_size: int,
+        queue_size: int,
+        *,
+        paged: bool = False,
+        cuda_graphs: bool = False,
+    ) -> None:
         super().__init__(config)
         self.batch_size = batch_size
         capacity = batch_size * (MAX_CONTEXT // PAGE_SIZE)
         self.page_pool = PagePool(PAGE_SIZE, capacity) if paged else None
+        self.cuda_decode = CudaDecode(batch_size) if cuda_graphs else None
         self.pending: Queue = Queue(maxsize=queue_size)
         self.worker = Thread(target=self._run, daemon=True, name="inferix-batching")
         self.worker.start()
@@ -132,22 +142,30 @@ class BatchedRuntime(QwenRuntime):
                 cache.update(keys, values, index)
 
         positions = torch.tensor(lengths, device=self._device).unsqueeze(1)
-        columns = torch.arange(max_length + 1, device=self._device)
-        output = self._model(
-            input_ids=torch.tensor([[item.tokens[-1]] for item in active], device=self._device),
-            attention_mask=(columns >= max_length - positions).long(),
-            position_ids=positions,
-            past_key_values=cache,
-            use_cache=True,
-            logits_to_keep=1,
+        tokens = torch.tensor([[item.tokens[-1]] for item in active], device=self._device)
+        output = (
+            self.cuda_decode.run(self._model, tokens, positions, cache)
+            if self.cuda_decode is not None
+            else None
         )
+        if output is None:
+            columns = torch.arange(max_length + 1, device=self._device)
+            output = self._model(
+                input_ids=tokens,
+                attention_mask=(columns >= max_length - positions).long(),
+                position_ids=positions,
+                past_key_values=cache,
+                use_cache=True,
+                logits_to_keep=1,
+            )
+        output_width = output.past_key_values.layers[0].keys.shape[-2] - 1
         remaining = []
         for row, item in enumerate(active):
             if not self._append(item, output.logits[row, -1]):
                 continue
             layers = output.past_key_values.layers
             if self.page_pool is None:
-                padding = max_length - lengths[row]
+                padding = output_width - lengths[row]
                 item.cache = DynamicCache()
                 for index, layer in enumerate(layers):
                     keys = layer.keys[row : row + 1, :, padding:, :].clone()

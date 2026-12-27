@@ -249,7 +249,7 @@ def _resolve_device(requested: str, torch: Any) -> str:
 def _resolve_dtype(requested: str, device: str, torch: Any) -> Any:
     supported = {"float16": torch.float16, "bfloat16": torch.bfloat16, "float32": torch.float32}
     if requested == "auto":
-        return torch.float16 if device in {"cuda", "mps"} else torch.float32
+        return torch.float16 if device.split(":", 1)[0] in {"cuda", "mps"} else torch.float32
     if requested not in supported:
         choices = ", ".join(("auto", *supported))
         raise ValueError(f"dtype must be one of: {choices}")

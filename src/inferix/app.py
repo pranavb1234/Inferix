@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from inferix import __version__
 from inferix.batching import BatchedRuntime, QueueFull
 from inferix.config import ModelConfig, ServerConfig
+from inferix.cuda_decode import require_cuda
 from inferix.lifecycle import RequestRegistry
 from inferix.metrics import MetricsRecorder
 from inferix.runtime import ChatMessage, GenerationRequest, QwenRuntime
@@ -47,12 +48,17 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        if active_config.cuda_graphs:
+            if active_config.batch_size < 2:
+                raise ValueError("CUDA Graph decode requires a batch size of at least 2")
+            require_cuda(active_config.device)
         if runtime is None and active_config.batch_size > 1:
             batched = BatchedRuntime(
                 model_config,
                 active_config.batch_size,
                 active_config.queue_size,
                 paged=active_config.kv_cache == "paged",
+                cuda_graphs=active_config.cuda_graphs,
             )
             app.state.runtime = batched
             try:
@@ -180,8 +186,11 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
     async def request_metrics() -> dict[str, dict[str, int]]:
         metrics = {"requests": app.state.requests.summary()}
         backend = app.state.runtime
-        if isinstance(backend, BatchedRuntime) and backend.page_pool is not None:
-            metrics["kv_cache"] = backend.page_pool.stats()
+        if isinstance(backend, BatchedRuntime):
+            if backend.page_pool is not None:
+                metrics["kv_cache"] = backend.page_pool.stats()
+            if backend.cuda_decode is not None:
+                metrics["cuda_graphs"] = backend.cuda_decode.stats()
         return metrics
 
     return app

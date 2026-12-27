@@ -146,6 +146,34 @@ the byte count covers the pool and excludes model weights and scratch tensors.
 Decode still gathers pages into dense tensors for PyTorch attention. The
 benchmark measures the cost of paging and gathering with this implementation.
 
+### Compare CUDA Graph decode
+
+On an NVIDIA CUDA machine, run the benchmark against eager decode and then
+against CUDA Graph decode on the same GPU. Use one extra concurrent warm-up
+round on both runs so the graph can be captured before the timed workload.
+
+```bash
+# Start eager decode in the server terminal
+inferix serve --device cuda --batch-size 4 --kv-cache paged
+# In the client terminal
+python3 scripts/benchmark_prompts.py --concurrency 4 --warmup-batches 1 \
+  --output metrics/cuda-eager-c4.jsonl
+# Restart the server with graph replay enabled
+inferix serve --device cuda --batch-size 4 --kv-cache paged --cuda-graphs
+# In the client terminal
+python3 scripts/benchmark_prompts.py --concurrency 4 --warmup-batches 1 \
+  --baseline metrics/cuda-eager-c4.jsonl --output metrics/cuda-graph-c4.jsonl
+curl http://127.0.0.1:8000/v1/metrics
+```
+
+The counters include warm-up. A nonzero `cuda_graphs.replays` confirms the graph
+ran, and `capture_failures` should be zero. One captured shape covers full batches with up to
+256 cached tokens per sequence. Prefill, partial batches, and longer sequences
+use eager execution. KV gathering and token sampling still run outside the
+graph. CPU and Apple MPS use the existing eager backend.
+Run `pytest tests/test_cuda_decode.py` on the CUDA machine to verify replay
+against eager decode with changing inputs.
+
 ### Generate with Qwen3
 
 Install the optional runtime dependencies, then run one prompt locally:
@@ -175,7 +203,7 @@ pytest
 3. Streaming OpenAI-compatible API — complete
 4. Request lifecycle, cancellation, and baseline metrics — in progress
 5. Continuous batching and paged KV storage (opt-in)
-6. CUDA Graph decode acceleration
+6. CUDA Graph decode (experimental, CUDA verification pending)
 7. Speculative decoding and advanced optimizations
 8. Browser playground, benchmarks, and release tooling
 

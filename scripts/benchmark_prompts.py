@@ -106,11 +106,16 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("metrics/prompt-baseline.jsonl"))
     parser.add_argument("--concurrency", type=int, default=1, help="Maximum requests in flight.")
     parser.add_argument("--baseline", type=Path, help="Compare with a previous client report.")
+    parser.add_argument(
+        "--warmup-batches", type=int, default=0, help="Extra concurrent warm-up rounds."
+    )
     args = parser.parse_args()
     if not 1 <= args.count <= len(PROMPTS):
         parser.error(f"--count must be between 1 and {len(PROMPTS)}")
     if args.timeout <= 0 or args.concurrency < 1:
         parser.error("--timeout and --concurrency must be positive")
+    if args.warmup_batches < 0:
+        parser.error("--warmup-batches must be non-negative")
     url = args.base_url.rstrip("/") + "/v1/chat/completions"
     rows = []
     try:
@@ -121,26 +126,35 @@ def main() -> None:
             ]
             workload = [(row["max_tokens"], row["prompt"]) for row in baseline]
             if workload != list(PROMPTS[: args.count]) or any(
-                row.get("concurrency", 1) != args.concurrency or row["temperature"] != 0
+                row.get("concurrency", 1) != args.concurrency
+                or row.get("warmup_batches", 0) != args.warmup_batches
+                or row["temperature"] != 0
                 for row in baseline
             ):
-                parser.error("Baseline must have the same prompts, count, sampling and concurrency")
+                parser.error("Baseline must match prompts, sampling, concurrency and warm-up")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("x", encoding="utf-8") as output:
             print("Warming up the model (excluded from the client report)...", flush=True)
             warmup = send_prompt(url, "Reply with the word ready.", 8, args.timeout)
             if any(row["model"] != warmup["model"] for row in baseline):
                 parser.error("Baseline used a different model")
-            start = perf_counter()
-
             def measure(case):
                 max_tokens, prompt = case
                 row = send_prompt(url, prompt, max_tokens, args.timeout)
                 row["elapsed_ms"] = (perf_counter() - start) * 1000
                 row["concurrency"] = args.concurrency
+                row["warmup_batches"] = args.warmup_batches
                 return row
 
             with ThreadPoolExecutor(max_workers=args.concurrency) as workers:
+                for _ in range(args.warmup_batches):
+                    warmups = [
+                        workers.submit(send_prompt, url, PROMPTS[5][1], 32, args.timeout)
+                        for _ in range(args.concurrency)
+                    ]
+                    for future in warmups:
+                        future.result()
+                start = perf_counter()
                 for index, row in enumerate(workers.map(measure, PROMPTS[: args.count]), start=1):
                     row["case"] = index
                     output.write(json.dumps(row) + "\n")

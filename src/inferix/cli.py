@@ -21,6 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--batch-size", type=int, default=1, help="Use 2–8 for batched decoding.")
     serve.add_argument("--queue-size", type=int, default=32, help="Pending batched requests.")
     serve.add_argument("--kv-cache", choices=("dense", "paged"), default="dense")
+    serve.add_argument("--cuda-graphs", action="store_true", help="Capture full decode batches.")
     serve.add_argument("--device", default="auto", help="PyTorch device: auto, cuda, mps, or cpu.")
     serve.add_argument(
         "--dtype",
@@ -72,6 +73,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             parser.error("--batch-size must be 1–8 and --queue-size must be positive")
         if args.kv_cache == "paged" and args.batch_size == 1:
             parser.error("--kv-cache paged requires --batch-size of at least 2")
+        if args.cuda_graphs and (
+            args.batch_size == 1 or args.device.split(":", 1)[0] != "cuda"
+        ):
+            parser.error("--cuda-graphs requires --device cuda and --batch-size of at least 2")
         config = ServerConfig(
             host=args.host,
             port=args.port,
@@ -83,6 +88,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             batch_size=args.batch_size,
             queue_size=args.queue_size,
             kv_cache=args.kv_cache,
+            cuda_graphs=args.cuda_graphs,
         )
         uvicorn.run(
             create_app(config),
