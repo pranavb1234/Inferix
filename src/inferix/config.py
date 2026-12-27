@@ -22,6 +22,7 @@ class ServerConfig:
     speculate: int = 0
     cuda_graphs: bool = False
     model_impl: str = "transformers"
+    prefix_cache_pages: int = 0
 
 
 @dataclass(frozen=True)

@@ -21,7 +21,7 @@ from inferix.config import ModelConfig, ServerConfig
 from inferix.cuda_decode import require_cuda
 from inferix.lifecycle import RequestRecord, RequestRegistry, RequestStatus
 from inferix.metrics import MetricsRecorder
-from inferix.runtime import ChatMessage, GenerationRequest, QwenRuntime
+from inferix.runtime import ChatMessage, GenerationRequest, GenerationResult, QwenRuntime
 
 PLAYGROUND = Path(__file__).with_name("playground")
 
@@ -95,6 +95,7 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
                 indexed_gather=active_config.kv_gather == "indexed",
                 speculate=active_config.speculate,
                 cuda_graphs=active_config.cuda_graphs,
+                prefix_cache_pages=active_config.prefix_cache_pages,
             )
             app.state.runtime = batched
             try:
@@ -224,11 +225,7 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
                     "finish_reason": result.finish_reason,
                 }
             ],
-            "usage": {
-                "prompt_tokens": result.prompt_tokens,
-                "completion_tokens": result.generated_tokens,
-                "total_tokens": result.prompt_tokens + result.generated_tokens,
-            },
+            "usage": _usage(result),
         }
 
     @app.post("/v1/requests/{request_id}/cancel", tags=["requests"])
@@ -249,9 +246,22 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
                 metrics["cuda_graphs"] = backend.cuda_decode.stats()
             if backend.speculate:
                 metrics["speculation"] = backend.speculation_stats.copy()
+            if backend.prefix_cache is not None:
+                metrics["prefix_cache"] = backend.prefix_cache.stats()
         return metrics
 
     return app
+
+
+def _usage(result: GenerationResult) -> dict[str, object]:
+    usage: dict[str, object] = {
+        "prompt_tokens": result.prompt_tokens,
+        "completion_tokens": result.generated_tokens,
+        "total_tokens": result.prompt_tokens + result.generated_tokens,
+    }
+    if result.cached_prompt_tokens:
+        usage["prompt_tokens_details"] = {"cached_tokens": result.cached_prompt_tokens}
+    return usage
 
 
 def _open_batched_stream(
@@ -332,11 +342,7 @@ def _open_batched_stream(
                 payload = {
                     **base,
                     "choices": [{"index": 0, "delta": {}, "finish_reason": reason}],
-                    "usage": {
-                        "prompt_tokens": result.prompt_tokens,
-                        "completion_tokens": result.generated_tokens,
-                        "total_tokens": result.prompt_tokens + result.generated_tokens,
-                    },
+                    "usage": _usage(result),
                 }
                 yield f"data: {json.dumps(payload)}\n\n"
             yield "data: [DONE]\n\n"

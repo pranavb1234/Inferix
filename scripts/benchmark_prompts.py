@@ -92,9 +92,22 @@ def read_stream(response, start: float) -> tuple:
     raise ValueError("Stream ended without [DONE]")
 
 
-def send_prompt(url: str, prompt: str, max_tokens: int, timeout: float, stream=False) -> dict:
+SHARED_PREFIX = (
+    "Act as a patient technical tutor. Start each answer with the main point. "
+    "Use simple language and concrete examples where they help. "
+    "If the question asks for a specific format, follow that format. "
+)
+
+
+def send_prompt(
+    url: str, prompt: str, max_tokens: int, timeout: float, stream=False, shared_prefix_repeats=0
+) -> dict:
+    messages = []
+    if shared_prefix_repeats:
+        messages.append({"role": "system", "content": SHARED_PREFIX * shared_prefix_repeats})
+    messages.append({"role": "user", "content": prompt})
     payload = {
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": messages,
         "max_tokens": max_tokens,
         "temperature": 0,
         "stream": stream,
@@ -125,6 +138,7 @@ def send_prompt(url: str, prompt: str, max_tokens: int, timeout: float, stream=F
         "text": text,
         "stream": stream,
         "first_text_ms": first_text,
+        "shared_prefix_repeats": shared_prefix_repeats,
     }
 
 
@@ -140,6 +154,9 @@ def main() -> None:
     parser.add_argument("--baseline", type=Path, help="Compare with a previous client report.")
     parser.add_argument("--stream", action="store_true", help="Measure batched SSE and first text.")
     parser.add_argument(
+        "--shared-prefix-repeats", type=int, default=0, help="Repeat a shared system prompt."
+    )
+    parser.add_argument(
         "--warmup-batches", type=int, default=0, help="Extra concurrent warm-up rounds."
     )
     args = parser.parse_args()
@@ -149,6 +166,8 @@ def main() -> None:
         parser.error("--timeout and --concurrency must be positive")
     if args.warmup_batches < 0:
         parser.error("--warmup-batches must be non-negative")
+    if not 0 <= args.shared_prefix_repeats <= 64:
+        parser.error("--shared-prefix-repeats must be between 0 and 64")
     url = args.base_url.rstrip("/") + "/v1/chat/completions"
     rows = []
     try:
@@ -162,9 +181,10 @@ def main() -> None:
                 row.get("concurrency", 1) != args.concurrency
                 or row.get("warmup_batches", 0) != args.warmup_batches
                 or row["temperature"] != 0
+                or row.get("shared_prefix_repeats", 0) != args.shared_prefix_repeats
                 for row in baseline
             ):
-                parser.error("Baseline must match prompts, sampling, concurrency and warm-up")
+                parser.error("Baseline must match prompts, prefix, sampling, concurrency, warm-up")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("x", encoding="utf-8") as output:
             print("Warming up the model (excluded from the client report)...", flush=True)
@@ -173,7 +193,9 @@ def main() -> None:
                 parser.error("Baseline used a different model")
             def measure(case):
                 max_tokens, prompt = case
-                row = send_prompt(url, prompt, max_tokens, args.timeout, args.stream)
+                row = send_prompt(
+                    url, prompt, max_tokens, args.timeout, args.stream, args.shared_prefix_repeats
+                )
                 row["elapsed_ms"] = (perf_counter() - start) * 1000
                 row["concurrency"] = args.concurrency
                 row["warmup_batches"] = args.warmup_batches
@@ -230,6 +252,12 @@ def main() -> None:
     first_text_times = [row["first_text_ms"] for row in rows if row["first_text_ms"] is not None]
     if first_text_times:
         print(f"Median time to first text: {median(first_text_times):.1f} ms")
+    if args.shared_prefix_repeats:
+        cached = [
+            row["usage"].get("prompt_tokens_details", {}).get("cached_tokens", 0) for row in rows
+        ]
+        hits = sum(n > 0 for n in cached)
+        print(f"Reused {sum(cached)} prompt tokens across {hits}/{len(rows)} requests")
     print(f"Saved {len(rows)} measured requests to {args.output}")
 
 

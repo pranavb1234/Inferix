@@ -48,6 +48,7 @@ class GenerationResult:
     prompt_tokens: int
     generated_tokens: int
     finish_reason: str
+    cached_prompt_tokens: int = 0
 
 
 @dataclass(frozen=True)

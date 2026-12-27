@@ -159,6 +159,32 @@ Transformers remains the default and native is selectable with
 Reports: `native-qwen3-logits-checked-mps.json`, `qwen3-transformers-{1,2,3}-mps.jsonl`,
 and `qwen3-native-{1,2,3}-mps.jsonl`.
 
+## Native Qwen3 prefix caching
+
+Both arms ran native Qwen3-0.6B in FP16 on the M1, with paged KV, copy gather,
+streaming, and concurrency four. Five different user prompts shared one long
+system prompt, for **481–485 input tokens per request**. Each server started
+with a cold shared prefix. We alternated the run order across three paired
+runs. Every run generated 184 output tokens.
+
+| Prefix cache | Output tokens/s | Median completion latency | Median time to first text |
+| --- | ---: | ---: | ---: |
+| Off | 7.73 | 14.67 s | 1.78 s |
+| On, 64-page limit | 8.50 | 13.14 s | 1.31 s |
+
+These are medians across the three runs. Caching brought first text **26%
+sooner** and increased throughput **10%** on this shared-prefix workload.
+Four of five requests per run reused 464 tokens each. All **15 paired replies
+matched exactly**. The server retained 34 pages after each cached run, with
+zero evictions. The Metal correctness test also verified that a warm request
+processed only its uncached suffix.
+
+This compares the same native backend with caching off and on. The earlier
+native benchmark used much shorter prompts and remains a separate baseline.
+Prefix caching stays opt-in.
+
+Reports: `prefix-off-{1,2,3}-mps.jsonl` and `prefix-on-{1,2,3}-mps.jsonl`.
+
 ## How to record the next result
 
 Update this file with each benchmark milestone. Say what changed, which

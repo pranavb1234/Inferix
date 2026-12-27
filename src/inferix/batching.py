@@ -10,6 +10,7 @@ from typing import Any, Optional
 
 from inferix.cuda_decode import CudaDecode
 from inferix.paged_cache import IndexedPagePool, PagePool
+from inferix.prefix_cache import PrefixCache
 from inferix.runtime import GenerationRequest, GenerationResult, QwenRuntime
 from inferix.speculation import lookup_draft, verified_tokens
 
@@ -31,6 +32,7 @@ class Sequence:
     cache: Any = None
     pages: list[int] = field(default_factory=list)
     prompt_ids: list[int] = field(default_factory=list)
+    reused_prompt_tokens: int = 0
     cancel_event: Optional[Event] = None
     on_text: Optional[Callable[[str], None]] = None
     streamer: Any = None
@@ -102,12 +104,21 @@ class BatchedRuntime(QwenRuntime):
         indexed_gather: bool = False,
         cuda_graphs: bool = False,
         speculate: int = 0,
+        prefix_cache_pages: int = 0,
     ) -> None:
         super().__init__(config)
         self.batch_size = batch_size
-        capacity = batch_size * (MAX_CONTEXT // PAGE_SIZE)
+        if not 0 <= prefix_cache_pages <= 256:
+            raise ValueError("Prefix cache capacity must be between 0 and 256 pages")
+        if prefix_cache_pages and (not paged or config.model_impl != "native"):
+            raise ValueError("Prefix caching requires native Qwen3 with a paged KV cache")
+        capacity = batch_size * (MAX_CONTEXT // PAGE_SIZE) + prefix_cache_pages
         pool_type = IndexedPagePool if indexed_gather else PagePool
         self.page_pool = pool_type(PAGE_SIZE, capacity) if paged else None
+        self.prefix_cache = (
+            PrefixCache(self.page_pool, prefix_cache_pages)
+            if self.page_pool is not None and prefix_cache_pages else None
+        )
         self.cuda_decode = CudaDecode(batch_size) if cuda_graphs else None
         self.speculate = speculate
         self.speculation_stats = dict(verification_steps=0, proposed_tokens=0, accepted_tokens=0)
@@ -130,6 +141,8 @@ class BatchedRuntime(QwenRuntime):
     def close(self) -> None:
         self.pending.close()
         self.worker.join()
+        if self.prefix_cache is not None:
+            self.prefix_cache.close()
 
     def _run(self) -> None:
         active = []
@@ -186,7 +199,7 @@ class BatchedRuntime(QwenRuntime):
         sequence.prompt_tokens = int(encoded["input_ids"].shape[-1])
         if sequence.prompt_tokens + sequence.request.max_new_tokens > MAX_CONTEXT:
             raise ValueError("Batched requests allow up to 4096 prompt and output tokens combined")
-        if self.speculate and sequence.request.temperature == 0:
+        if self.prefix_cache is not None or (self.speculate and sequence.request.temperature == 0):
             sequence.prompt_ids = encoded["input_ids"][0].tolist()
         if sequence.on_text is not None:
             from transformers import TextStreamer
@@ -196,6 +209,8 @@ class BatchedRuntime(QwenRuntime):
             sequence.streamer.on_finalized_text = (
                 lambda text, stream_end=False: callback(text) if text else None
             )
+        if self.prefix_cache is not None:
+            return self._prefill_with_prefix(sequence, encoded)
         output = self._model(**encoded, use_cache=True, logits_to_keep=1)
         if not self._append(sequence, output.logits[0, -1]):
             return False
@@ -206,6 +221,23 @@ class BatchedRuntime(QwenRuntime):
                 sequence.pages, 0, output.past_key_values.layers, 0, sequence.prompt_tokens
             )
         return True
+
+    def _prefill_with_prefix(self, sequence: Sequence, encoded: Any) -> bool:
+        sequence.pages = self.prefix_cache.acquire(sequence.prompt_ids)
+        reused = len(sequence.pages) * self.page_pool.page_size
+        sequence.reused_prompt_tokens = reused
+        inputs = dict(encoded)
+        if reused:
+            inputs["input_ids"] = encoded["input_ids"][:, reused:]
+            inputs["past_key_values"] = self._pack_cache([sequence], [reused])
+        output = self._model(**inputs, use_cache=True, logits_to_keep=1)
+        if not sequence.cancelled:
+            self.page_pool.write(
+                sequence.pages, reused, output.past_key_values.layers, 0,
+                sequence.prompt_tokens - reused,
+            )
+            self.prefix_cache.remember(sequence.prompt_ids, sequence.pages)
+        return self._append(sequence, output.logits[0, -1])
 
     def _pack_cache(self, active: list[Sequence], lengths: list[int]) -> Any:
         import torch
@@ -392,5 +424,6 @@ class BatchedRuntime(QwenRuntime):
                 sequence.prompt_tokens,
                 len(sequence.tokens),
                 reason,
+                cached_prompt_tokens=sequence.reused_prompt_tokens,
             )
         )

@@ -13,6 +13,7 @@ class PagePool:
         self._reserved = 0
         self._page_bytes = 0
         self._free: list[int] = []
+        self._extra_owners: dict[int, int] = {}
         self._peak_live = 0
         self._lock = Lock()
 
@@ -85,9 +86,22 @@ class PagePool:
         for layer in range(layers):
             yield self.pack_layer(tables, lengths, layer)
 
+    def retain(self, pages: list[int]) -> None:
+        """Pin immutable pages for an additional owner."""
+        with self._lock:
+            for page in pages:
+                self._extra_owners[page] = self._extra_owners.get(page, 0) + 1
+
     def release(self, table: list[int]) -> None:
         with self._lock:
-            self._free.extend(table)
+            for page in table:
+                owners = self._extra_owners.get(page, 0)
+                if owners == 0:
+                    self._free.append(page)
+                elif owners == 1:
+                    del self._extra_owners[page]
+                else:
+                    self._extra_owners[page] = owners - 1
             table.clear()
 
     def stats(self) -> dict[str, int]:

@@ -284,6 +284,35 @@ Read throughput alongside proposal, acceptance, and exact token-match counts.
 The repeated-pattern run has its own eager control. Its throughput measures a
 different workload from the saved random-token baseline.
 
+### Compare prefix caching on Apple Silicon
+
+Prefix caching is opt-in for the native paged backend. The worker retains
+complete 16-token prompt pages when their tokens match exactly. On a hit,
+Inferix processes only the uncached suffix and always computes the last prompt
+token for the next-token scores. The cache is local to this server process.
+
+```bash
+# Start the control server; caching is off by default.
+inferix serve --device mps --batch-size 4 --kv-cache paged --model-impl native
+# In a second terminal:
+python3 scripts/benchmark_prompts.py --count 5 --concurrency 4 --stream \
+  --shared-prefix-repeats 12 --output metrics/prefix-off.jsonl
+# Restart the server with the same settings and prefix caching enabled.
+inferix serve --device mps --batch-size 4 --kv-cache paged --model-impl native \
+  --prefix-cache-pages 64
+# In the client terminal:
+python3 scripts/benchmark_prompts.py --count 5 --concurrency 4 --stream \
+  --shared-prefix-repeats 12 --baseline metrics/prefix-off.jsonl \
+  --output metrics/prefix-on.jsonl
+```
+
+The benchmark alternates different user prompts behind one shared system prompt.
+Its warm-up uses a different prompt, so the measured workload begins with a cold
+shared prefix. Compare first-text time, throughput, and cached token counts.
+`/v1/metrics` shows cache hits, retained pages, and evictions. Retained pages can
+stay live after all requests finish. They count toward the configured prefix
+budget and are released at eviction or shutdown.
+
 ### Generate with Qwen3
 
 Install the optional runtime dependencies, then run one prompt locally:
@@ -343,4 +372,5 @@ pytest
 6. CUDA Graph decode (experimental, CUDA verification pending)
 7. Greedy prompt-lookup speculative decoding (opt-in)
 8. Browser playground and benchmarks available; release tooling pending
+9. Prefix caching for the native paged backend (opt-in)
 
