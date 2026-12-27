@@ -193,11 +193,23 @@ differ from the original HTTP run. Use `parity --case N` for another case.
 The sweep shares one checkpoint and alternates dense and paged runs after
 warming each backend for each prompt length. It uses seeded synthetic token
 IDs, variable prompt lengths within a batch, and fixed output lengths. Its
-throughput numbers come from the uninstrumented runs. A separate synchronized
-pass measures prefill, total decode, and KV packing (a subset of decode).
+throughput numbers come from the uninstrumented runs. Separate synchronized
+runs measure prefill, total decode, KV packing, and decode KV writeback.
+Packing and writeback are subsets of decode. The report also counts logical
+KV bytes written by writeback, excluding reads and temporary allocations.
 CUDA reports peak tensor allocations. MPS reports the largest allocation seen
 at the sampled boundaries, which may miss transient allocations. These
 measurements are separate from the 25-request HTTP benchmark.
+
+Compare against the previous M1 engine sweep with the same workload:
+
+```bash
+python3 scripts/engine_benchmark.py --device mps --output metrics/engine-writeback-mps.json \
+  sweep --output-tokens 8 --requests 4 --repeats 3 --baseline metrics/engine-paged-ab-mps.json
+```
+
+Each arm's throughput is compared with its prior median. The prior report has
+no separate writeback timing, so compare writeback between arms in the new report.
 
 For a short smoke test, run `sweep --prompt-lengths 16 --output-tokens 4 --requests 4 --repeats 1`.
 

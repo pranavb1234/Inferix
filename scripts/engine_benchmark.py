@@ -16,6 +16,8 @@ from inferix.config import ModelConfig
 from inferix.paged_cache import PagePool
 from inferix.runtime import GenerationRequest, QwenRuntime
 
+PHASES = ("prefill_ms", "decode_ms", "kv_pack_ms", "kv_writeback_ms")
+
 
 class TopTwo(LogitsProcessor):
     """Retain the two leading candidates before greedy selection."""
@@ -86,6 +88,22 @@ class InstrumentedRuntime(BatchedRuntime):
     def _pack_cache(self, active, lengths):
         return self._timed("kv_pack_ms", partial(super()._pack_cache, active, lengths))
 
+    def _writeback_cache(self, layers, continuing):
+        if self.profile is not None:
+            bytes_per_token = sum(
+                tensor.shape[1] * tensor.shape[-1] * tensor.element_size()
+                for layer in layers
+                for tensor in (layer.keys, layer.values)
+            )
+            tokens = (
+                sum(length + 1 for _, _, length in continuing)
+                if self.page_pool is None
+                else len(continuing)
+            )
+            self.profile["kv_writeback_bytes"] += tokens * bytes_per_token
+            self.profile["kv_writeback_steps"] += 1
+        return self._timed("kv_writeback_ms", partial(super()._writeback_cache, layers, continuing))
+
 
 def synchronize(device):
     import torch
@@ -99,7 +117,10 @@ def synchronize(device):
 def run_batch(runtime, requests, *, profile=False):
     import torch
 
-    runtime.profile = dict(prefill_ms=0.0, decode_ms=0.0, kv_pack_ms=0.0) if profile else None
+    runtime.profile = (
+        dict.fromkeys(PHASES, 0.0) | {"kv_writeback_bytes": 0, "kv_writeback_steps": 0}
+        if profile else None
+    )
     runtime.memory_samples = []
     device = runtime._device
     gate = Event()
@@ -193,7 +214,30 @@ def parity(reference, args):
     return report
 
 
-def benchmark(reference, args):
+def prompt_lengths(max_length, requests):
+    return [max(1, max_length * (4 - index % 4) // 4) for index in range(requests)]
+
+
+def sweep_config(args):
+    return {
+        "batch_size": args.batch_size,
+        "output_tokens_per_request": args.output_tokens,
+        "requests": args.requests,
+    }
+
+
+def verify_baseline(baseline, metadata, args):
+    if any(baseline.get(key) != value for key, value in metadata.items()):
+        raise ValueError("Baseline must match model revision, device, dtype, and library versions")
+    result = baseline["result"]
+    if any(result.get(key) != value for key, value in sweep_config(args).items()):
+        raise ValueError("Baseline must have the same batch size, request count, and output length")
+    workload = [point["prompt_lengths"] for point in result["sweep"]]
+    if workload != [prompt_lengths(length, args.requests) for length in args.prompt_lengths]:
+        raise ValueError("Baseline must have the same prompt length sweep")
+
+
+def benchmark(reference, args, baseline):
     import torch
 
     runtimes = {
@@ -205,14 +249,14 @@ def benchmark(reference, args):
     reference._model.generation_config.eos_token_id = None
     sweep = []
     try:
-        for length in args.prompt_lengths:
+        for point, length in enumerate(args.prompt_lengths):
             requests = [
                 GenerationRequest(
                     "Synthetic prompt", max_new_tokens=args.output_tokens, temperature=0
                 )
                 for _ in range(args.requests)
             ]
-            lengths = [max(1, length * (4 - index % 4) // 4) for index in range(args.requests)]
+            lengths = prompt_lengths(length, args.requests)
             inputs = {
                 id(request): torch.randint(
                     0, reference._model.config.vocab_size, (1, size), generator=generator
@@ -227,30 +271,49 @@ def benchmark(reference, args):
                 order = ("dense", "paged") if repeat % 2 == 0 else ("paged", "dense")
                 for name in order:
                     histories[name].append(run_batch(runtimes[name], requests))
+            profiles = {name: [] for name in runtimes}
+            pager = runtimes["paged"]
+            page_size, capacity = pager.page_pool.page_size, pager.page_pool.capacity
+            for repeat in range(args.repeats):
+                order = ("dense", "paged") if repeat % 2 == 0 else ("paged", "dense")
+                for name in order:
+                    if name == "dense":
+                        # Exclude the other arm's reserved pages from dense memory samples.
+                        pager.page_pool = PagePool(page_size, capacity)
+                    elif not pager.page_pool.stats()["reserved_pages"]:
+                        run_batch(pager, requests)
+                    profiles[name].append(run_batch(runtimes[name], requests, profile=True))
             modes = {}
-            # Measure dense memory without the other backend's idle page tensors.
-            pool = runtimes["paged"].page_pool
-            page_size, capacity = pool.page_size, pool.capacity
-            del pool
-            runtimes["paged"].page_pool = PagePool(page_size, capacity)
-            for name, runtime in runtimes.items():
+            for name, runs in histories.items():
+                rate = median(row["tokens_s"] for row in runs)
                 modes[name] = {
-                    "median_tokens_s": median(row["tokens_s"] for row in histories[name]),
-                    "runs": histories[name],
-                    "profile": run_batch(runtime, requests, profile=True),
+                    "median_tokens_s": rate,
+                    "runs": runs,
+                    "profile_runs": profiles[name],
+                    "median_profile_ms": {
+                        phase: median(row[phase] for row in profiles[name]) for phase in PHASES
+                    },
                 }
+                if baseline is not None:
+                    prior = baseline["result"]["sweep"][point]["modes"][name]["median_tokens_s"]
+                    modes[name]["baseline_tokens_s"] = prior
+                    modes[name]["change_vs_baseline_pct"] = (rate / prior - 1) * 100
             sweep.append({"prompt_lengths": lengths, "modes": modes})
             print(
                 f"Up to {length} prompt tokens: dense {modes['dense']['median_tokens_s']:.2f}, "
                 f"paged {modes['paged']['median_tokens_s']:.2f} output tokens/s",
                 flush=True,
             )
+            for name, mode in modes.items():
+                writeback = mode["median_profile_ms"]["kv_writeback_ms"]
+                prior = mode.get("change_vs_baseline_pct")
+                delta = f", {prior:+.1f}% vs saved baseline" if prior is not None else ""
+                print(f"  {name}: {writeback:.1f} ms writeback{delta}", flush=True)
     finally:
         reference._model.generation_config.eos_token_id = original_eos
         for runtime in runtimes.values():
             runtime.close()
-    return {"batch_size": args.batch_size, "output_tokens_per_request": args.output_tokens,
-            "requests": args.requests, "sweep": sweep}
+    return {**sweep_config(args), "sweep": sweep}
 
 
 def main():
@@ -272,6 +335,7 @@ def main():
     sweep.add_argument("--output-tokens", type=int, default=24)
     sweep.add_argument("--requests", type=int, default=8)
     sweep.add_argument("--repeats", type=int, default=3)
+    sweep.add_argument("--baseline", type=Path, help="Compare with a saved engine sweep JSON.")
     args = parser.parse_args()
     if not 2 <= args.batch_size <= 8:
         parser.error("--batch-size must be between 2 and 8")
@@ -295,8 +359,17 @@ def main():
         "torch": torch.__version__,
         "transformers": transformers.__version__,
         "mode": args.mode,
-        "result": parity(runtime, args) if args.mode == "parity" else benchmark(runtime, args),
     }
+    baseline = None
+    if args.mode == "sweep" and args.baseline:
+        try:
+            baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
+            verify_baseline(baseline, report, args)
+        except (OSError, TypeError, KeyError, ValueError) as error:
+            parser.error(f"Cannot compare engine baseline: {error}")
+    report["result"] = (
+        parity(runtime, args) if args.mode == "parity" else benchmark(runtime, args, baseline)
+    )
     content = json.dumps(report, indent=2)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

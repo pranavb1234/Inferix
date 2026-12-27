@@ -143,7 +143,6 @@ class BatchedRuntime(QwenRuntime):
 
     def _decode(self, active: list[Sequence]) -> list[Sequence]:
         import torch
-        from transformers import DynamicCache
 
         lengths = [item.cached_tokens for item in active]
         max_length = max(lengths)
@@ -165,23 +164,28 @@ class BatchedRuntime(QwenRuntime):
                 use_cache=True,
                 logits_to_keep=1,
             )
-        output_width = output.past_key_values.layers[0].keys.shape[-2] - 1
-        remaining = []
+        continuing = []
         for row, item in enumerate(active):
-            if not self._append(item, output.logits[row, -1]):
-                continue
-            layers = output.past_key_values.layers
+            if self._append(item, output.logits[row, -1]):
+                continuing.append((row, item, lengths[row]))
+        if continuing:
+            self._writeback_cache(output.past_key_values.layers, continuing)
+        return [item for _, item, _ in continuing]
+
+    def _writeback_cache(self, layers: list, continuing: list[tuple[int, Sequence, int]]) -> None:
+        from transformers import DynamicCache
+
+        output_width = layers[0].keys.shape[-2] - 1
+        for row, item, length in continuing:
             if self.page_pool is None:
-                padding = output_width - lengths[row]
+                padding = output_width - length
                 item.cache = DynamicCache()
                 for index, layer in enumerate(layers):
                     keys = layer.keys[row : row + 1, :, padding:, :].clone()
                     values = layer.values[row : row + 1, :, padding:, :].clone()
                     item.cache.update(keys, values, index)
             else:
-                self.page_pool.write(item.pages, lengths[row], layers, row, 1)
-            remaining.append(item)
-        return remaining
+                self.page_pool.write(item.pages, length, layers, row, 1)
 
     def _release(self, sequence: Sequence) -> None:
         if self.page_pool is not None:
