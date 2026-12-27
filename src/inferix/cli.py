@@ -17,7 +17,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve = subcommands.add_parser("serve", help="Start the Inferix HTTP server.")
     serve.add_argument("--host", default="127.0.0.1", help="Interface to bind.")
     serve.add_argument("--port", default=8000, type=int, help="Port to bind.")
-    serve.add_argument("--model-id", default="Qwen/Qwen3.5-2B", help="Model identifier.")
+    serve.add_argument("--model-id", default="Qwen/Qwen3-0.6B", help="Model identifier.")
     serve.add_argument(
         "--log-level",
         default="info",
@@ -33,7 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _add_model_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--model-id", default="Qwen/Qwen3.5-2B", help="Model identifier or path.")
+    parser.add_argument("--model-id", default="Qwen/Qwen3-0.6B", help="Model identifier or path.")
     parser.add_argument("--device", default="auto", help="PyTorch device: auto, cuda, mps, or cpu.")
     parser.add_argument(
         "--dtype",

@@ -1,4 +1,4 @@
-"""Reference PyTorch runtime for single-request Qwen generation.
+"""Reference PyTorch runtime for single-request Qwen 3 generation.
 
 This module deliberately keeps model loading lazy: the HTTP service can start
 without PyTorch or a checkpoint installed. The scheduler introduced in a later
@@ -74,7 +74,7 @@ class QwenRuntime:
             [
                 {
                     "role": "user",
-                    "content": [{"type": "text", "text": request.prompt}],
+                    "content": request.prompt,
                 }
             ],
             add_generation_prompt=True,
@@ -130,19 +130,16 @@ def _sequence_length(token_ids: Any) -> int:
     return len(token_ids)
 
 
-def _pad_token_id(processor: Any) -> Optional[int]:
-    """Read a pad token ID from a tokenizer or a multimodal processor."""
-    if hasattr(processor, "pad_token_id"):
-        return processor.pad_token_id
-    tokenizer = getattr(processor, "tokenizer", None)
+def _pad_token_id(tokenizer: Any) -> Optional[int]:
+    """Read a pad token ID from a tokenizer."""
     return getattr(tokenizer, "pad_token_id", None)
 
 
 def _load_transformers(config: ModelConfig) -> tuple[Any, Any, str, Callable[[], Any]]:
-    """Load the Qwen 3.5 multimodal checkpoint through PyTorch Transformers."""
+    """Load the text-only Qwen 3 checkpoint through PyTorch Transformers."""
     try:
         import torch
-        from transformers import AutoModelForMultimodalLM, AutoProcessor
+        from transformers import AutoModelForCausalLM, AutoTokenizer
     except ImportError as error:
         message = (
             "Runtime dependencies are missing or too old. Install with: "
@@ -152,18 +149,20 @@ def _load_transformers(config: ModelConfig) -> tuple[Any, Any, str, Callable[[],
 
     device = _resolve_device(config.device, torch)
     dtype = _resolve_dtype(config.dtype, device, torch)
-    processor = AutoProcessor.from_pretrained(
+    tokenizer = AutoTokenizer.from_pretrained(
         config.model_id,
         trust_remote_code=config.trust_remote_code,
     )
-    model = AutoModelForMultimodalLM.from_pretrained(
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token = tokenizer.eos_token
+    model = AutoModelForCausalLM.from_pretrained(
         config.model_id,
         torch_dtype=dtype,
         trust_remote_code=config.trust_remote_code,
     )
     model.to(device)
     model.eval()
-    return processor, model, device, torch.inference_mode
+    return tokenizer, model, device, torch.inference_mode
 
 
 def _resolve_device(requested: str, torch: Any) -> str:

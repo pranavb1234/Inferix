@@ -20,7 +20,7 @@ class FakeTokenizer:
     pad_token_id = 0
 
     def apply_chat_template(self, messages: list[object], **kwargs: object) -> FakeBatch:
-        assert messages == [{"role": "user", "content": [{"type": "text", "text": "hello"}]}]
+        assert messages == [{"role": "user", "content": "hello"}]
         assert kwargs["add_generation_prompt"] is True
         assert kwargs["tokenize"] is True
         assert kwargs["return_dict"] is True

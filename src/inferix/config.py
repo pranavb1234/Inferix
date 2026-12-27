@@ -7,7 +7,7 @@ from dataclasses import dataclass
 class ServerConfig:
     """Runtime configuration supplied to the HTTP server."""
 
-    model_id: str = "Qwen/Qwen3.5-2B"
+    model_id: str = "Qwen/Qwen3-0.6B"
     host: str = "127.0.0.1"
     port: int = 8000
     log_level: str = "info"
@@ -15,9 +15,9 @@ class ServerConfig:
 
 @dataclass(frozen=True)
 class ModelConfig:
-    """Configuration for loading a Qwen checkpoint through PyTorch."""
+    """Configuration for loading a text-only Qwen checkpoint through PyTorch."""
 
-    model_id: str = "Qwen/Qwen3.5-2B"
+    model_id: str = "Qwen/Qwen3-0.6B"
     device: str = "auto"
     dtype: str = "auto"
     trust_remote_code: bool = False
