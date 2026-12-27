@@ -174,6 +174,33 @@ graph. CPU and Apple MPS use the existing eager backend.
 Run `pytest tests/test_cuda_decode.py` on the CUDA machine to verify replay
 against eager decode with changing inputs.
 
+### Engine benchmarks and token parity
+
+Run these directly from the project folder with the runtime dependencies installed.
+The HTTP server is optional. Use your existing M1 device and dtype settings:
+
+```bash
+python3 scripts/engine_benchmark.py --device mps --output metrics/parity-case18.json parity
+python3 scripts/engine_benchmark.py --device mps --output metrics/engine-paged-ab.json sweep
+```
+
+The parity check compares greedy token IDs against the reference generator.
+It runs the selected prompt alone and alongside nearby cases, then reports the
+first different token and each arm's two highest-scoring candidates. The
+neighboring prompts form a controlled batch. Their timing and grouping can
+differ from the original HTTP run. Use `parity --case N` for another case.
+
+The sweep shares one checkpoint and alternates dense and paged runs after
+warming each backend for each prompt length. It uses seeded synthetic token
+IDs, variable prompt lengths within a batch, and fixed output lengths. Its
+throughput numbers come from the uninstrumented runs. A separate synchronized
+pass measures prefill, total decode, and KV packing (a subset of decode).
+CUDA reports peak tensor allocations. MPS reports the largest allocation seen
+at the sampled boundaries, which may miss transient allocations. These
+measurements are separate from the 25-request HTTP benchmark.
+
+For a short smoke test, run `sweep --prompt-lengths 16 --output-tokens 4 --requests 4 --repeats 1`.
+
 ### Generate with Qwen3
 
 Install the optional runtime dependencies, then run one prompt locally:

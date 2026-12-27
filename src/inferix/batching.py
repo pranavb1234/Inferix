@@ -117,15 +117,14 @@ class BatchedRuntime(QwenRuntime):
             )
         return True
 
-    def _decode(self, active: list[Sequence]) -> list[Sequence]:
+    def _pack_cache(self, active: list[Sequence], lengths: list[int]) -> Any:
         import torch
         from transformers import DynamicCache
 
-        max_length = max(item.cached_tokens for item in active)
+        max_length = max(lengths)
         cache = DynamicCache()
         # Left padding aligns the newest cached token in every row. Mask it out
         # and set each row's RoPE position to its true sequence length.
-        lengths = [item.cached_tokens for item in active]
         if self.page_pool is None:
             for index in range(len(active[0].cache.layers)):
                 keys, values = [], []
@@ -140,7 +139,15 @@ class BatchedRuntime(QwenRuntime):
             for index in range(self._model.config.num_hidden_layers):
                 keys, values = self.page_pool.pack_layer(tables, lengths, index)
                 cache.update(keys, values, index)
+        return cache
 
+    def _decode(self, active: list[Sequence]) -> list[Sequence]:
+        import torch
+        from transformers import DynamicCache
+
+        lengths = [item.cached_tokens for item in active]
+        max_length = max(lengths)
+        cache = self._pack_cache(active, lengths)
         positions = torch.tensor(lengths, device=self._device).unsqueeze(1)
         tokens = torch.tensor([[item.tokens[-1]] for item in active], device=self._device)
         output = (
