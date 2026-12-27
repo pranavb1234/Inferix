@@ -109,17 +109,24 @@ class QwenRuntime:
             finish_reason=finish_reason,
         )
 
-    def stream(self, request: GenerationRequest) -> Any:
+    def stream(
+        self,
+        request: GenerationRequest,
+        is_cancelled: Callable[[], bool] = lambda: False,
+    ) -> Any:
         """Yield decoded response chunks while the model generates in a worker thread."""
         self.load()
         try:
-            from transformers import TextIteratorStreamer
+            from transformers import StoppingCriteriaList, TextIteratorStreamer
         except ImportError as error:
             raise RuntimeError("Streaming requires the optional runtime dependencies.") from error
 
         streamer = TextIteratorStreamer(self._tokenizer, skip_prompt=True, skip_special_tokens=True)
         options = self._generation_options(request)
         options["streamer"] = streamer
+        options["stopping_criteria"] = StoppingCriteriaList(
+            [_make_cancellation_criteria(is_cancelled)]
+        )
         errors: list[BaseException] = []
 
         def run_generation() -> None:
@@ -128,6 +135,7 @@ class QwenRuntime:
                     self._model.generate(**self._encode(request), **options)
             except BaseException as error:  # pragma: no cover - backend-dependent failures.
                 errors.append(error)
+                streamer.end()
 
         thread = Thread(target=run_generation, daemon=True)
         thread.start()
@@ -163,6 +171,17 @@ class QwenRuntime:
                 top_p=request.top_p,
             )
         return options
+
+
+def _make_cancellation_criteria(is_cancelled: Callable[[], bool]) -> Any:
+    """Create a Transformers stopping criterion without importing it at server startup."""
+    from transformers import StoppingCriteria
+
+    class CancellationCriteria(StoppingCriteria):
+        def __call__(self, input_ids: Any, scores: Any, **kwargs: Any) -> bool:
+            return is_cancelled()
+
+    return CancellationCriteria()
 
 
 def _move_to_device(encoded: Any, device: Optional[str]) -> Any:

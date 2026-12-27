@@ -45,7 +45,7 @@ Use `inferix serve --help` to see host, port, model ID, and log-level options.
 Start the server with the local Qwen runtime:
 
 ```bash
-inferix serve --device mps
+inferix serve --device mps --metrics-path metrics/baseline.jsonl
 ```
 
 Then send a non-streaming request:
@@ -58,12 +58,23 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 
 Set `"stream": true` in the JSON body to receive Server-Sent Events.
 
+Every response includes an `X-Request-ID` header. Cancel an active streamed
+request with:
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/requests/REQUEST_ID/cancel
+```
+
+Inspect lifecycle counts with `curl http://127.0.0.1:8000/v1/metrics`.
+
 ## Benchmark baseline
 
-Before continuous batching and paged KV memory are added, record this reference
-runtime's end-to-end latency, time to first streamed chunk, prompt/output token
-counts, and output tokens per second. Those same measurements will be retained
-for every optimization milestone, allowing an honest before/after comparison.
+Before continuous batching and paged KV memory are added, launch the server with
+`--metrics-path metrics/baseline.jsonl`. It appends one JSON record per finished
+request, including end-to-end latency, time to first streamed chunk, exact token
+counts and output tokens/sec for non-streaming requests. The same schema will be
+retained for every optimization milestone, allowing an honest before/after
+comparison.
 
 ### Generate with Qwen3
 
@@ -92,7 +103,7 @@ pytest
 1. Service foundation — complete
 2. Qwen3 PyTorch runtime and single-request generation — complete
 3. Streaming OpenAI-compatible API — complete
-4. Request lifecycle, cancellation, and admission control
+4. Request lifecycle, cancellation, and baseline metrics — in progress
 5. Continuous batching and paged KV cache
 6. CUDA Graph decode acceleration
 7. Speculative decoding and advanced optimizations

@@ -26,6 +26,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="PyTorch model dtype.",
     )
     serve.add_argument(
+        "--metrics-path",
+        help="Optional JSONL path used to persist per-request baseline metrics.",
+    )
+    serve.add_argument(
         "--log-level",
         default="info",
         choices=("critical", "error", "warning", "info", "debug", "trace"),
@@ -67,6 +71,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             log_level=args.log_level,
             device=args.device,
             dtype=args.dtype,
+            metrics_path=args.metrics_path,
         )
         uvicorn.run(
             create_app(config),

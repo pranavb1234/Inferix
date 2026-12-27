@@ -5,13 +5,15 @@ import time
 import uuid
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from inferix import __version__
 from inferix.config import ModelConfig, ServerConfig
+from inferix.lifecycle import RequestRegistry
+from inferix.metrics import MetricsRecorder
 from inferix.runtime import ChatMessage, GenerationRequest, QwenRuntime
 
 
@@ -38,6 +40,8 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
     active_config = config or ServerConfig()
     app = FastAPI(title="Inferix", version=__version__)
     app.state.config = active_config
+    app.state.requests = RequestRegistry()
+    app.state.metrics = MetricsRecorder(active_config.metrics_path)
     app.state.runtime = runtime or QwenRuntime(
         ModelConfig(
             model_id=active_config.model_id,
@@ -64,7 +68,7 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
         }
 
     @app.post("/v1/chat/completions", tags=["chat"])
-    async def create_chat_completion(request: ChatCompletionInput) -> Any:
+    async def create_chat_completion(request: ChatCompletionInput, response: Response) -> Any:
         if request.model is not None and request.model != active_config.model_id:
             raise HTTPException(status_code=404, detail=f"Model not loaded: {request.model}")
         try:
@@ -82,6 +86,8 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
 
         completion_id = f"chatcmpl-{uuid.uuid4().hex}"
         created_at = int(time.time())
+        record = app.state.requests.create(cancellable=request.stream)
+        response.headers["X-Request-ID"] = record.request_id
         if request.stream:
             return StreamingResponse(
                 _stream_chat_completion(
@@ -90,11 +96,27 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
                     completion_id,
                     created_at,
                     active_config.model_id,
+                    app.state.requests,
+                    app.state.metrics,
+                    record.request_id,
                 ),
                 media_type="text/event-stream",
+                headers={"X-Request-ID": record.request_id},
             )
 
-        result = await run_in_threadpool(app.state.runtime.generate, generation_request)
+        app.state.requests.start(record.request_id)
+        try:
+            result = await run_in_threadpool(app.state.runtime.generate, generation_request)
+        except Exception:
+            completed = app.state.requests.finish(record.request_id, failed=True)
+            app.state.metrics.record(completed)
+            raise
+        completed = app.state.requests.finish(
+            record.request_id,
+            prompt_tokens=result.prompt_tokens,
+            completion_tokens=result.generated_tokens,
+        )
+        app.state.metrics.record(completed)
         return {
             "id": completion_id,
             "object": "chat.completion",
@@ -114,6 +136,17 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
             },
         }
 
+    @app.post("/v1/requests/{request_id}/cancel", tags=["requests"])
+    async def cancel_request(request_id: str) -> dict[str, str]:
+        record = app.state.requests.cancel(request_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Request is not cancellable")
+        return {"id": record.request_id, "status": record.status.value}
+
+    @app.get("/v1/metrics", tags=["system"])
+    async def request_metrics() -> dict[str, dict[str, int]]:
+        return {"requests": app.state.requests.summary()}
+
     return app
 
 
@@ -123,25 +156,48 @@ def _stream_chat_completion(
     completion_id: str,
     created_at: int,
     model_id: str,
+    registry: RequestRegistry,
+    recorder: MetricsRecorder,
+    request_id: str,
 ) -> Any:
-    for text in runtime.stream(request):
-        payload = {
+    record = registry.start(request_id)
+    try:
+        chunks = () if record.cancel_event.is_set() else runtime.stream(
+            request, record.cancel_event.is_set
+        )
+        for text in chunks:
+            if text:
+                registry.first_token(request_id)
+            payload = {
+                "id": completion_id,
+                "object": "chat.completion.chunk",
+                "created": created_at,
+                "model": model_id,
+                "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}],
+            }
+            yield f"data: {json.dumps(payload)}\n\n"
+        finish_reason = "cancelled" if record.cancel_event.is_set() else "stop"
+        finish = {
             "id": completion_id,
             "object": "chat.completion.chunk",
             "created": created_at,
             "model": model_id,
-            "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}],
+            "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}],
         }
-        yield f"data: {json.dumps(payload)}\n\n"
-    finish = {
-        "id": completion_id,
-        "object": "chat.completion.chunk",
-        "created": created_at,
-        "model": model_id,
-        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-    }
-    yield f"data: {json.dumps(finish)}\n\n"
-    yield "data: [DONE]\n\n"
+        yield f"data: {json.dumps(finish)}\n\n"
+        yield "data: [DONE]\n\n"
+    except Exception:
+        completed = registry.finish(request_id, failed=True)
+        recorder.record(completed)
+        raise
+    except GeneratorExit:
+        registry.cancel(request_id)
+        completed = registry.finish(request_id)
+        recorder.record(completed)
+        raise
+    else:
+        completed = registry.finish(request_id)
+        recorder.record(completed)
 
 
 app = create_app()

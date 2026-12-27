@@ -9,7 +9,7 @@ class FakeRuntime:
     def generate(self, request: object) -> GenerationResult:
         return GenerationResult("hello", prompt_tokens=4, generated_tokens=1, finish_reason="stop")
 
-    def stream(self, request: object):
+    def stream(self, request: object, is_cancelled: object):
         yield "hel"
         yield "lo"
 
@@ -71,3 +71,31 @@ def test_chat_completion_rejects_a_different_model() -> None:
     )
 
     assert response.status_code == 404
+
+
+def test_metrics_counts_finished_requests() -> None:
+    client = TestClient(create_app(runtime=FakeRuntime()))
+
+    client.post(
+        "/v1/chat/completions",
+        json={"messages": [{"role": "user", "content": "Say hello"}]},
+    )
+
+    assert client.get("/v1/metrics").json()["requests"]["finished"] == 1
+
+
+def test_non_streaming_request_records_metrics(tmp_path) -> None:
+    import json
+
+    path = tmp_path / "metrics.jsonl"
+    client = TestClient(
+        create_app(ServerConfig(metrics_path=str(path)), runtime=FakeRuntime())
+    )
+    response = client.post(
+        "/v1/chat/completions",
+        json={"messages": [{"role": "user", "content": "Say hello"}]},
+    )
+    metrics = json.loads(path.read_text())
+    assert metrics["request_id"] == response.headers["x-request-id"]
+    assert metrics["completion_tokens"] == 1
+    assert metrics["status"] == "finished"
