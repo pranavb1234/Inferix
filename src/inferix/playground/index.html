@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f4ee">
+  <title>Playground · Inferix</title>
+  <link rel="stylesheet" href="/playground/assets/playground.css">
+  <script src="/playground/assets/playground.js" defer></script>
+</head>
+<body>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="Server">
+      <a class="brand" href="/" aria-label="Inferix home">
+        <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        Inferix
+      </a>
+      <button id="new-chat" class="new-chat" type="button"><span aria-hidden="true">+</span> New chat</button>
+      <section class="server-card" aria-labelledby="server-heading">
+        <h2 id="server-heading">Server</h2>
+        <div id="connection" class="connection" role="status" data-state="checking">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="connection-label">Connecting</span>
+        </div>
+        <dl class="counts">
+          <div><dt>Queued</dt><dd id="queued">—</dd></div>
+          <div><dt>Running</dt><dd id="running">—</dd></div>
+          <div><dt>Finished</dt><dd id="finished">—</dd></div>
+        </dl>
+      </section>
+      <nav class="sidebar-links" aria-label="Server resources">
+        <a href="/docs">API docs <span aria-hidden="true">↗</span></a>
+        <a href="/v1/metrics">Raw metrics <span aria-hidden="true">↗</span></a>
+      </nav>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <h1>Playground</h1>
+        <span id="model-badge" class="model-badge">Connecting…</span>
+      </header>
+      <div class="conversation" id="conversation">
+        <section id="welcome" class="welcome" aria-labelledby="welcome-heading">
+          <span class="welcome-mark mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <h2 id="welcome-heading">What would you<br>like to try?</h2>
+          <p>Send a prompt to your Inferix server.</p>
+          <div class="examples" aria-label="Example prompts">
+            <button type="button" data-prompt="Explain KV caching in three sentences, with a simple example.">Explain KV caching <span aria-hidden="true">↗</span></button>
+            <button type="button" data-prompt="Write a Python function that returns the first n Fibonacci numbers. Include a short example.">Write a Python function <span aria-hidden="true">↗</span></button>
+            <button type="button" data-prompt="Translate ‘The train leaves at seven’ into Spanish.">Translate a sentence <span aria-hidden="true">↗</span></button>
+          </div>
+        </section>
+        <section id="messages" class="messages" aria-label="Chat messages"></section>
+      </div>
+      <div class="composer-area">
+        <p id="feedback" class="feedback" role="status" hidden></p>
+        <form id="composer" class="composer">
+          <label class="sr-only" for="prompt">Message</label>
+          <textarea id="prompt" name="prompt" rows="2" placeholder="Message your model…" required></textarea>
+          <div class="composer-actions">
+            <span class="shortcut">Enter to send · Shift+Enter for a line break</span>
+            <button type="button" id="stop" class="action secondary" hidden>Stop</button>
+            <button type="submit" id="send" class="action" disabled>Send <span aria-hidden="true">↑</span></button>
+          </div>
+        </form>
+      </div>
+    </main>
+
+    <aside class="inspector" aria-label="Generation controls and response details">
+      <section aria-labelledby="settings-heading">
+        <h2 id="settings-heading">Generation</h2>
+        <dl class="engine-info">
+          <div><dt>Engine</dt><dd id="backend">—</dd></div>
+          <div><dt>Device</dt><dd id="device">—</dd></div>
+        </dl>
+        <fieldset id="settings" form="composer">
+          <legend class="sr-only">Generation settings</legend>
+          <label class="field">
+            <span>Max output tokens</span>
+            <input id="max-tokens" form="composer" type="number" min="1" max="4096" value="128" required>
+          </label>
+          <label class="field">
+            <span>Temperature</span>
+            <input id="temperature" form="composer" type="number" min="0" step="any" value="0.7" required>
+          </label>
+          <label class="field">
+            <span>Top p</span>
+            <input id="top-p" form="composer" type="number" min="0.01" max="1" step="any" value="0.9" required>
+          </label>
+          <label class="toggle-row">
+            <span>Stream response</span>
+            <input id="stream" type="checkbox" checked disabled>
+          </label>
+        </fieldset>
+        <p id="mode-note" class="mode-note"></p>
+      </section>
+      <section class="response" aria-labelledby="response-heading">
+        <h2 id="response-heading">Last response</h2>
+        <dl class="response-stats">
+          <div><dt>Elapsed</dt><dd id="elapsed">—</dd></div>
+          <div><dt>First text</dt><dd id="first-text">—</dd></div>
+          <div><dt>Output tokens</dt><dd id="output-tokens">—</dd></div>
+        </dl>
+      </section>
+    </aside>
+  </div>
+</body>
+</html>

@@ -5,11 +5,13 @@ import json
 import time
 import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from inferix import __version__
@@ -19,6 +21,8 @@ from inferix.cuda_decode import require_cuda
 from inferix.lifecycle import RequestRegistry
 from inferix.metrics import MetricsRecorder
 from inferix.runtime import ChatMessage, GenerationRequest, QwenRuntime
+
+PLAYGROUND = Path(__file__).with_name("playground")
 
 
 class ChatMessageInput(BaseModel):
@@ -75,6 +79,22 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
     app.state.requests = RequestRegistry()
     app.state.metrics = MetricsRecorder(active_config.metrics_path)
     app.state.runtime = runtime if runtime is not None else QwenRuntime(model_config)
+
+    app.mount("/playground/assets", StaticFiles(directory=PLAYGROUND), name="playground-assets")
+
+    @app.get("/", include_in_schema=False)
+    async def playground() -> FileResponse:
+        return FileResponse(PLAYGROUND / "index.html")
+
+    @app.get("/playground/config", include_in_schema=False)
+    async def playground_config() -> dict[str, object]:
+        batched = isinstance(app.state.runtime, BatchedRuntime)
+        return {
+            "model": active_config.model_id,
+            "device": active_config.device,
+            "backend": "Batched decode" if batched else "Reference decode",
+            "streaming": not batched,
+        }
 
     @app.get("/health", tags=["system"])
     async def health() -> dict[str, str]:

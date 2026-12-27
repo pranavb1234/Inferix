@@ -9,6 +9,7 @@ Stage 2 adds the single-request reference runtime:
 - `GET /health` for liveness and readiness checks
 - `GET /v1/models` for the configured model identifier
 - `POST /v1/chat/completions` with OpenAI-compatible text chat and SSE streaming
+- Browser playground at `/` with chat, generation settings, and server metrics
 - `inferix serve` command-line entry point
 - Typed configuration and structured application metadata
 - Lazy PyTorch/Transformers checkpoint loading and Qwen chat-template decoding
@@ -39,6 +40,17 @@ curl http://127.0.0.1:8000/v1/models
 ```
 
 Use `inferix serve --help` to see host, port, model ID, and log-level options.
+
+### Browser playground
+
+After starting Inferix, open [the playground](http://127.0.0.1:8000/). It uses
+the running server's model and keeps your conversation in the page until you
+start a new chat or reload. You can change temperature, top p, and the output
+token limit, and see request counts and the latest response timing.
+
+The reference backend streams text and supports **Stop**. With `--batch-size 2`
+or higher, the playground switches to full replies and shows output token usage
+when the reply finishes. First-text timing is shown for streamed replies.
 
 ### Chat API
 
@@ -288,5 +300,5 @@ pytest
 5. Continuous batching and paged KV storage (opt-in)
 6. CUDA Graph decode (experimental, CUDA verification pending)
 7. Greedy prompt-lookup speculative decoding (opt-in)
-8. Browser playground, benchmarks, and release tooling
+8. Browser playground and benchmarks available; release tooling pending
 

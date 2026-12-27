@@ -100,6 +100,14 @@ too few draft tokens to establish a general speedup. Speculation remains opt-in.
 
 Reports: `engine-speculation-mps.json` and `engine-speculation-repeat-mps.json`.
 
+## Browser playground smoke checks
+
+The playground uses the same chat endpoint as the HTTP benchmark. On the M1,
+the live Qwen server returned a full reply with token usage, streamed text
+through completion, and returned a cancelled finish event after a stop request.
+These are functionality checks. The engine throughput baselines above still
+apply to their original workloads.
+
 ## How to record the next result
 
 Update this file with each benchmark milestone. Say what changed, which

@@ -34,6 +34,27 @@ def test_models_uses_configured_model_id() -> None:
     assert response.json()["data"][0]["id"] == "local/qwen-2b"
 
 
+def test_playground_serves_assets_and_detects_streaming_mode() -> None:
+    client = TestClient(create_app(runtime=FakeRuntime()))
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "text/html" in page.headers["content-type"]
+    for asset in ("playground.css", "playground.js"):
+        path = f"/playground/assets/{asset}"
+        assert path in page.text
+        assert client.get(path).status_code == 200
+    assert client.get("/playground/config").json()["streaming"] is True
+
+    config = ServerConfig(batch_size=2, device="mps")
+    with TestClient(create_app(config)) as client:
+        assert client.get("/playground/config").json() == {
+            "model": config.model_id,
+            "device": "mps",
+            "backend": "Batched decode",
+            "streaming": False,
+        }
+
+
 def test_chat_completion_returns_openai_style_response() -> None:
     client = TestClient(create_app(runtime=FakeRuntime()))
 
