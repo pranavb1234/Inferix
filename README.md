@@ -215,13 +215,14 @@ To compare the two paged gather implementations in the same process, use the
 writeback report as the baseline:
 
 ```bash
-python3 scripts/engine_benchmark.py --device mps --output metrics/engine-gather-bulk-mps.json \
+python3 scripts/engine_benchmark.py --device mps --output metrics/engine-gather-repeat-mps.json \
   sweep --output-tokens 8 --requests 4 --repeats 3 --compare-gathers \
   --baseline metrics/engine-writeback-mps.json
 ```
 
-The indexed arm gathers all layers with one token index and converts the result
-to the same attention layout as the copy path.
+The indexed arm gathers once per layer using a shared token index. In the
+M1 experiment it reduced gather time for the longest workload, while throughput
+fell. The server defaults to copy gather.
 It uses a growing slab, so reserved page bytes can exceed live KV bytes.
 Compare `kv_pack_ms`, `kv_writeback_ms`, and uninstrumented throughput together.
 To try it in the server, add `--kv-gather indexed` alongside `--kv-cache paged`.

@@ -305,7 +305,7 @@ def benchmark(reference, args, baseline):
                     },
                 }
                 if name == "paged_indexed":
-                    modes[name]["gather_implementation"] = "all_layers_index_select"
+                    modes[name]["gather_implementation"] = "per_layer_index_select"
                 if baseline is not None:
                     prior_modes = baseline["result"]["sweep"][point]["modes"]
                     prior_name = name if name in prior_modes else "paged"

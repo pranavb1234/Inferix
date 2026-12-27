@@ -99,7 +99,7 @@ class PagePool:
 
 
 class IndexedPagePool(PagePool):
-    """Store pages in a token-major slab and gather all layers together."""
+    """Store pages in a token-major slab and gather one layer at a time."""
 
     def __init__(self, page_size: int, capacity: int) -> None:
         super().__init__(page_size, capacity)
@@ -140,11 +140,10 @@ class IndexedPagePool(PagePool):
                 length -= count
         index = torch.tensor(indices, dtype=torch.long, device=self._slab.device)
         batch = len(tables)
-        packed = self._slab.index_select(1, index).unflatten(1, (batch, width))
-        # Match the copy path's [batch, 2, heads, tokens, dim] layout per layer.
-        packed = packed.permute(0, 1, 3, 4, 2, 5).contiguous()
         for layer in range(layers):
-            yield packed[layer, :, 0], packed[layer, :, 1]
+            packed = self._slab[layer].index_select(0, index)
+            packed = packed.unflatten(0, (batch, width)).permute(0, 2, 3, 1, 4)
+            yield packed[:, 0], packed[:, 1]
 
     def stats(self) -> dict[str, int]:
         stats = super().stats()
