@@ -59,6 +59,7 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
                 active_config.queue_size,
                 paged=active_config.kv_cache == "paged",
                 indexed_gather=active_config.kv_gather == "indexed",
+                speculate=active_config.speculate,
                 cuda_graphs=active_config.cuda_graphs,
             )
             app.state.runtime = batched
@@ -192,6 +193,8 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
                 metrics["kv_cache"] = backend.page_pool.stats()
             if backend.cuda_decode is not None:
                 metrics["cuda_graphs"] = backend.cuda_decode.stats()
+            if backend.speculate:
+                metrics["speculation"] = backend.speculation_stats.copy()
         return metrics
 
     return app

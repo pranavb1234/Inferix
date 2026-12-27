@@ -229,6 +229,31 @@ To try it in the server, add `--kv-gather indexed` alongside `--kv-cache paged`.
 
 For a short smoke test, run `sweep --prompt-lengths 16 --output-tokens 4 --requests 4 --repeats 1`.
 
+### Compare speculative decode on Apple Silicon
+
+Enable prompt lookup with `inferix serve --device mps --batch-size 4 --kv-cache paged --speculate 3`.
+Copy gather is the default. Greedy requests can propose up to three tokens
+from a repeated suffix in their prompt or generated history. The target model
+verifies the draft in one causal forward pass. The engine commits only the
+verified prefix and the target's next token. Sampled batches and batches
+without drafts use ordinary decode. This method uses one Qwen checkpoint.
+
+Compare the current paged baseline on the same synthetic workload, then measure
+a separate workload made up of repeated patterns:
+
+```bash
+python3 scripts/engine_benchmark.py --device mps --output metrics/speculation-check.json \
+  sweep --output-tokens 8 --requests 4 --repeats 3 --compare-speculation \
+  --baseline metrics/engine-gather-mps.json
+python3 scripts/engine_benchmark.py --device mps --output metrics/speculation-repeat-check.json \
+  sweep --prompt-lengths 64 --output-tokens 16 --requests 4 --repeats 3 \
+  --compare-speculation --workload repeated
+```
+
+Read throughput alongside proposal, acceptance, and exact token-match counts.
+The repeated-pattern run has its own eager control. Its throughput measures a
+different workload from the saved random-token baseline.
+
 ### Generate with Qwen3
 
 Install the optional runtime dependencies, then run one prompt locally:
@@ -259,6 +284,6 @@ pytest
 4. Request lifecycle, cancellation, and baseline metrics — in progress
 5. Continuous batching and paged KV storage (opt-in)
 6. CUDA Graph decode (experimental, CUDA verification pending)
-7. Speculative decoding and advanced optimizations
+7. Greedy prompt-lookup speculative decoding (opt-in)
 8. Browser playground, benchmarks, and release tooling
 

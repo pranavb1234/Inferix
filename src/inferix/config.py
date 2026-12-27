@@ -19,6 +19,7 @@ class ServerConfig:
     queue_size: int = 32
     kv_cache: str = "dense"
     kv_gather: str = "copy"
+    speculate: int = 0
     cuda_graphs: bool = False
 
 

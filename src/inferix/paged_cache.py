@@ -1,7 +1,7 @@
 """A bounded pool of reusable KV pages, owned by the inference worker."""
 
 from threading import Lock
-from typing import Any
+from typing import Any, Optional
 
 
 class PagePool:
@@ -40,9 +40,13 @@ class PagePool:
     def _page(self, page: int) -> Any:
         return self._pages[page]
 
-    def write(self, table: list[int], offset: int, layers: list, row: int, count: int) -> None:
-        """Append the last count tokens of a model cache to one sequence."""
-        source = layers[0].keys.shape[-2] - count
+    def write(
+        self, table: list[int], offset: int, layers: list, row: int, count: int,
+        *, source_end: Optional[int] = None,
+    ) -> None:
+        """Append count tokens ending at source_end, which defaults to the cache end."""
+        end = layers[0].keys.shape[-2] if source_end is None else source_end
+        source = end - count
         while count:
             page_index, slot = divmod(offset, self.page_size)
             if page_index == len(table):

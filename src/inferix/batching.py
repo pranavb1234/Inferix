@@ -10,6 +10,7 @@ from typing import Any
 from inferix.cuda_decode import CudaDecode
 from inferix.paged_cache import IndexedPagePool, PagePool
 from inferix.runtime import GenerationRequest, GenerationResult, QwenRuntime
+from inferix.speculation import lookup_draft, verified_tokens
 
 MAX_CONTEXT = 4096
 PAGE_SIZE = 16
@@ -28,6 +29,7 @@ class Sequence:
     tokens: list[int] = field(default_factory=list)
     cache: Any = None
     pages: list[int] = field(default_factory=list)
+    prompt_ids: list[int] = field(default_factory=list)
 
     @property
     def cached_tokens(self) -> int:
@@ -46,6 +48,7 @@ class BatchedRuntime(QwenRuntime):
         paged: bool = False,
         indexed_gather: bool = False,
         cuda_graphs: bool = False,
+        speculate: int = 0,
     ) -> None:
         super().__init__(config)
         self.batch_size = batch_size
@@ -53,6 +56,8 @@ class BatchedRuntime(QwenRuntime):
         pool_type = IndexedPagePool if indexed_gather else PagePool
         self.page_pool = pool_type(PAGE_SIZE, capacity) if paged else None
         self.cuda_decode = CudaDecode(batch_size) if cuda_graphs else None
+        self.speculate = speculate
+        self.speculation_stats = dict(verification_steps=0, proposed_tokens=0, accepted_tokens=0)
         self.pending: Queue = Queue(maxsize=queue_size)
         self.worker = Thread(target=self._run, daemon=True, name="inferix-batching")
         self.worker.start()
@@ -108,6 +113,8 @@ class BatchedRuntime(QwenRuntime):
         sequence.prompt_tokens = int(encoded["input_ids"].shape[-1])
         if sequence.prompt_tokens + sequence.request.max_new_tokens > MAX_CONTEXT:
             raise ValueError("Batched requests allow up to 4096 prompt and output tokens combined")
+        if self.speculate and sequence.request.temperature == 0:
+            sequence.prompt_ids = encoded["input_ids"][0].tolist()
         output = self._model(**encoded, use_cache=True, logits_to_keep=1)
         if not self._append(sequence, output.logits[0, -1]):
             return False
@@ -145,6 +152,19 @@ class BatchedRuntime(QwenRuntime):
         return cache
 
     def _decode(self, active: list[Sequence]) -> list[Sequence]:
+        if self.speculate and all(item.request.temperature == 0 for item in active):
+            drafts = [
+                lookup_draft(
+                    item.prompt_ids + item.tokens,
+                    min(self.speculate, item.request.max_new_tokens - len(item.tokens) - 1),
+                )
+                for item in active
+            ]
+            if any(drafts):
+                return self._verify_drafts(active, drafts)
+        return self._decode_one(active)
+
+    def _decode_one(self, active: list[Sequence]) -> list[Sequence]:
         import torch
 
         lengths = [item.cached_tokens for item in active]
@@ -170,25 +190,74 @@ class BatchedRuntime(QwenRuntime):
         continuing = []
         for row, item in enumerate(active):
             if self._append(item, output.logits[row, -1]):
-                continuing.append((row, item, lengths[row]))
+                continuing.append((row, item, lengths[row], 1))
         if continuing:
-            self._writeback_cache(output.past_key_values.layers, continuing)
-        return [item for _, item, _ in continuing]
+            output_end = output.past_key_values.layers[0].keys.shape[-2]
+            self._writeback_cache(output.past_key_values.layers, continuing, output_end - 1)
+        return [item for _, item, _, _ in continuing]
 
-    def _writeback_cache(self, layers: list, continuing: list[tuple[int, Sequence, int]]) -> None:
+    def _verify_drafts(self, active: list[Sequence], drafts: list[list[int]]) -> list[Sequence]:
+        import torch
+
+        lengths = [item.cached_tokens for item in active]
+        cache_width = max(lengths)
+        query_width = 1 + max(map(len, drafts))
+        cache = self._pack_cache(active, lengths)
+        tokens = torch.tensor(
+            [[item.tokens[-1], *draft, *([0] * (query_width - 1 - len(draft)))]
+             for item, draft in zip(active, drafts)],
+            device=self._device,
+        )
+        offsets = torch.arange(query_width, device=self._device)
+        positions = torch.tensor(lengths, device=self._device).unsqueeze(1) + offsets
+        columns = torch.arange(cache_width + query_width, device=self._device)
+        valid = (
+            (columns >= (cache_width - positions[:, :1]).unsqueeze(2))
+            & (columns <= cache_width + offsets[:, None])
+        )
+        mask = torch.zeros(valid.shape, dtype=self._model.dtype, device=self._device)
+        mask.masked_fill_(~valid, float("-inf"))
+        output = self._model(
+            input_ids=tokens,
+            position_ids=positions,
+            attention_mask=mask.unsqueeze(1),
+            past_key_values=cache,
+            use_cache=True,
+            logits_to_keep=query_width,
+        )
+        self.speculation_stats["verification_steps"] += 1
+        predictions = output.logits.argmax(dim=-1).tolist()
+        continuing = []
+        for row, (item, draft, predicted) in enumerate(zip(active, drafts, predictions)):
+            selected, accepted = verified_tokens(draft, predicted)
+            self.speculation_stats["proposed_tokens"] += len(draft)
+            for index, token in enumerate(selected):
+                if index < accepted:
+                    self.speculation_stats["accepted_tokens"] += 1
+                if not self._accept_token(item, token):
+                    break
+            else:
+                continuing.append((row, item, lengths[row], len(selected)))
+        if continuing:
+            self._writeback_cache(output.past_key_values.layers, continuing, cache_width)
+        return [item for _, item, _, _ in continuing]
+
+    def _writeback_cache(
+        self, layers: list, continuing: list[tuple[int, Sequence, int, int]], cache_width: int
+    ) -> None:
         from transformers import DynamicCache
 
-        output_width = layers[0].keys.shape[-2] - 1
-        for row, item, length in continuing:
+        for row, item, length, count in continuing:
+            end = cache_width + count
             if self.page_pool is None:
-                padding = output_width - length
+                padding = cache_width - length
                 item.cache = DynamicCache()
                 for index, layer in enumerate(layers):
-                    keys = layer.keys[row : row + 1, :, padding:, :].clone()
-                    values = layer.values[row : row + 1, :, padding:, :].clone()
+                    keys = layer.keys[row : row + 1, :, padding:end, :].clone()
+                    values = layer.values[row : row + 1, :, padding:end, :].clone()
                     item.cache.update(keys, values, index)
             else:
-                self.page_pool.write(item.pages, length, layers, row, 1)
+                self.page_pool.write(item.pages, length, layers, row, count, source_end=end)
 
     def _release(self, sequence: Sequence) -> None:
         if self.page_pool is not None:
@@ -210,7 +279,12 @@ class BatchedRuntime(QwenRuntime):
             if request.top_p < 1:
                 scores = TopPLogitsWarper(request.top_p)(None, scores)
             token = int(torch.multinomial(scores.softmax(dim=-1), 1).item())
+        return self._accept_token(sequence, token)
+
+    def _accept_token(self, sequence: Sequence, token: int) -> bool:
         sequence.tokens.append(token)
+        config = self._model.generation_config
+        request = sequence.request
         eos = config.eos_token_id
         stopped = token in eos if isinstance(eos, (list, tuple)) else token == eos
         if not stopped and len(sequence.tokens) < request.max_new_tokens:

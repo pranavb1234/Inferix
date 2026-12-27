@@ -34,9 +34,11 @@ class TopTwo(LogitsProcessor):
 
 
 class InstrumentedRuntime(BatchedRuntime):
-    def __init__(self, reference, batch_size, queue_size, *, paged, indexed_gather=False):
+    def __init__(self, reference, batch_size, queue_size, *, paged, indexed_gather=False,
+                 speculate=0):
         super().__init__(
-            reference.config, batch_size, queue_size, paged=paged, indexed_gather=indexed_gather
+            reference.config, batch_size, queue_size, paged=paged, indexed_gather=indexed_gather,
+            speculate=speculate,
         )
         self._model = reference._model
         self._tokenizer = reference._tokenizer
@@ -49,6 +51,7 @@ class InstrumentedRuntime(BatchedRuntime):
         self.profile = None
         self.memory_samples = []
         self.step_lock = Lock()
+        self.profile_tokens = {}
 
     def _encode(self, request):
         if id(request) in self.inputs:
@@ -89,7 +92,12 @@ class InstrumentedRuntime(BatchedRuntime):
     def _pack_cache(self, active, lengths):
         return self._timed("kv_pack_ms", partial(super()._pack_cache, active, lengths))
 
-    def _writeback_cache(self, layers, continuing):
+    def _release(self, sequence):
+        if self.profile is not None:
+            self.profile_tokens[id(sequence.request)] = sequence.tokens.copy()
+        super()._release(sequence)
+
+    def _writeback_cache(self, layers, continuing, cache_width):
         if self.profile is not None:
             bytes_per_token = sum(
                 tensor.shape[1] * tensor.shape[-1] * tensor.element_size()
@@ -97,13 +105,15 @@ class InstrumentedRuntime(BatchedRuntime):
                 for tensor in (layer.keys, layer.values)
             )
             tokens = (
-                sum(length + 1 for _, _, length in continuing)
+                sum(length + count for _, _, length, count in continuing)
                 if self.page_pool is None
-                else len(continuing)
+                else sum(count for _, _, _, count in continuing)
             )
             self.profile["kv_writeback_bytes"] += tokens * bytes_per_token
             self.profile["kv_writeback_steps"] += 1
-        return self._timed("kv_writeback_ms", partial(super()._writeback_cache, layers, continuing))
+        return self._timed(
+            "kv_writeback_ms", partial(super()._writeback_cache, layers, continuing, cache_width)
+        )
 
 
 def synchronize(device):
@@ -123,6 +133,8 @@ def run_batch(runtime, requests, *, profile=False):
         if profile else None
     )
     runtime.memory_samples = []
+    runtime.profile_tokens = {}
+    stats_before = runtime.speculation_stats.copy()
     device = runtime._device
     gate = Event()
     futures = []
@@ -149,12 +161,19 @@ def run_batch(runtime, requests, *, profile=False):
     }
     if profile:
         report.update(runtime.profile)
+        report["generated_token_ids"] = [
+            runtime.profile_tokens[id(request)] for request in requests
+        ]
         if device.startswith("cuda"):
             report["cuda_peak_allocated_bytes"] = torch.cuda.max_memory_allocated(device)
         elif device == "mps":
             report["mps_observed_allocated_bytes"] = max(runtime.memory_samples)
         if runtime.page_pool is not None:
             report["page_pool"] = runtime.page_pool.stats()
+    if runtime.speculate:
+        report["speculation"] = {
+            key: value - stats_before[key] for key, value in runtime.speculation_stats.items()
+        }
     return report
 
 
@@ -228,6 +247,7 @@ def sweep_config(args):
         "batch_size": args.batch_size,
         "output_tokens_per_request": args.output_tokens,
         "requests": args.requests,
+        "workload": args.workload,
     }
 
 
@@ -235,8 +255,11 @@ def verify_baseline(baseline, metadata, args):
     if any(baseline.get(key) != value for key, value in metadata.items()):
         raise ValueError("Baseline must match model revision, device, dtype, and library versions")
     result = baseline["result"]
-    if any(result.get(key) != value for key, value in sweep_config(args).items()):
-        raise ValueError("Baseline must have the same batch size, request count, and output length")
+    if any(
+        result.get(key, "random" if key == "workload" else None) != value
+        for key, value in sweep_config(args).items()
+    ):
+        raise ValueError("Baseline must match batch size, request count, output length and input")
     workload = [point["prompt_lengths"] for point in result["sweep"]]
     if workload != [prompt_lengths(length, args.requests) for length in args.prompt_lengths]:
         raise ValueError("Baseline must have the same prompt length sweep")
@@ -245,7 +268,8 @@ def verify_baseline(baseline, metadata, args):
 def benchmark(reference, args, baseline):
     import torch
 
-    arms = (("paged", True),) if args.compare_gathers else (("dense", False), ("paged", True))
+    paired = args.compare_gathers or args.compare_speculation
+    arms = (("paged", True),) if paired else (("dense", False), ("paged", True))
     runtimes = {
         name: InstrumentedRuntime(reference, args.batch_size, args.requests, paged=paged)
         for name, paged in arms
@@ -253,6 +277,10 @@ def benchmark(reference, args, baseline):
     if args.compare_gathers:
         runtimes["paged_indexed"] = InstrumentedRuntime(
             reference, args.batch_size, args.requests, paged=True, indexed_gather=True
+        )
+    if args.compare_speculation:
+        runtimes["paged_speculative"] = InstrumentedRuntime(
+            reference, args.batch_size, args.requests, paged=True, speculate=args.draft_tokens
         )
     order = tuple(runtimes)
     generator = torch.Generator().manual_seed(42)
@@ -274,6 +302,17 @@ def benchmark(reference, args, baseline):
                 ).to(reference._device)
                 for request, size in zip(requests, lengths)
             }
+            if args.workload == "repeated":
+                phrase = reference._tokenizer.encode(
+                    " red green blue yellow\n", add_special_tokens=False
+                )
+                inputs = {
+                    id(request): torch.tensor(
+                        [[phrase[i % len(phrase)] for i in range(-size, 0)]],
+                        device=reference._device,
+                    )
+                    for request, size in zip(requests, lengths)
+                }
             for runtime in runtimes.values():
                 runtime.inputs = inputs
                 run_batch(runtime, requests)
@@ -306,6 +345,14 @@ def benchmark(reference, args, baseline):
                 }
                 if name == "paged_indexed":
                     modes[name]["gather_implementation"] = "per_layer_index_select"
+                if name == "paged_speculative":
+                    modes[name]["draft_tokens"] = args.draft_tokens
+                    modes[name]["exact_requests_per_profile"] = [
+                        sum(a == b for a, b in zip(
+                            eager["generated_token_ids"], spec["generated_token_ids"]
+                        ))
+                        for eager, spec in zip(profiles["paged"], profiles[name])
+                    ]
                 if baseline is not None:
                     prior_modes = baseline["result"]["sweep"][point]["modes"]
                     prior_name = name if name in prior_modes else "paged"
@@ -351,7 +398,11 @@ def main():
     sweep.add_argument("--requests", type=int, default=8)
     sweep.add_argument("--repeats", type=int, default=3)
     sweep.add_argument("--baseline", type=Path, help="Compare with a saved engine sweep JSON.")
-    sweep.add_argument("--compare-gathers", action="store_true", help="Include indexed gather.")
+    comparison = sweep.add_mutually_exclusive_group()
+    comparison.add_argument("--compare-gathers", action="store_true", help="Compare KV gather.")
+    comparison.add_argument("--compare-speculation", action="store_true", help="Compare lookup.")
+    sweep.add_argument("--draft-tokens", type=int, choices=range(1, 5), default=3)
+    sweep.add_argument("--workload", choices=("random", "repeated"), default="random")
     args = parser.parse_args()
     if not 2 <= args.batch_size <= 8:
         parser.error("--batch-size must be between 2 and 8")
