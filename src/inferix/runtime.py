@@ -72,7 +72,7 @@ class QwenRuntime:
 
     def __init__(self, config: ModelConfig, loader: Optional[Loader] = None) -> None:
         self.config = config
-        self._loader = loader or _load_transformers
+        self._loader = loader or _load_model
         self._tokenizer: Any = None
         self._model: Any = None
         self._device: Optional[str] = None
@@ -206,8 +206,8 @@ def _pad_token_id(tokenizer: Any) -> Optional[int]:
     return getattr(tokenizer, "pad_token_id", None)
 
 
-def _load_transformers(config: ModelConfig) -> tuple[Any, Any, str, Callable[[], Any]]:
-    """Load the text-only Qwen 3 checkpoint through PyTorch Transformers."""
+def _load_model(config: ModelConfig) -> tuple[Any, Any, str, Callable[[], Any]]:
+    """Load a tokenizer and the selected forward implementation."""
     try:
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -226,13 +226,18 @@ def _load_transformers(config: ModelConfig) -> tuple[Any, Any, str, Callable[[],
     )
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
-    model = AutoModelForCausalLM.from_pretrained(
-        config.model_id,
-        torch_dtype=dtype,
-        trust_remote_code=config.trust_remote_code,
-    )
-    model.to(device)
-    model.eval()
+    if config.model_impl == "native":
+        from inferix.native_qwen3 import load_native_qwen3
+
+        model = load_native_qwen3(config.model_id, device, dtype)
+    else:
+        model = AutoModelForCausalLM.from_pretrained(
+            config.model_id,
+            torch_dtype=dtype,
+            trust_remote_code=config.trust_remote_code,
+        )
+        model.to(device)
+        model.eval()
     return tokenizer, model, device, torch.inference_mode
 
 

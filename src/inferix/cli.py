@@ -18,6 +18,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1", help="Interface to bind.")
     serve.add_argument("--port", default=8000, type=int, help="Port to bind.")
     serve.add_argument("--model-id", default="Qwen/Qwen3-0.6B", help="Model identifier.")
+    serve.add_argument("--model-impl", choices=("transformers", "native"), default="transformers")
     serve.add_argument("--batch-size", type=int, default=1, help="Use 2–8 for batched decoding.")
     serve.add_argument("--queue-size", type=int, default=32, help="Pending batched requests.")
     serve.add_argument("--kv-cache", choices=("dense", "paged"), default="dense")
@@ -73,6 +74,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     if args.command == "serve":
         if not 1 <= args.batch_size <= 8 or args.queue_size < 1:
             parser.error("--batch-size must be 1–8 and --queue-size must be positive")
+        if args.model_impl == "native" and args.batch_size == 1:
+            parser.error("--model-impl native requires --batch-size of at least 2")
         if args.kv_cache == "paged" and args.batch_size == 1:
             parser.error("--kv-cache paged requires --batch-size of at least 2")
         if args.kv_gather == "indexed" and args.kv_cache != "paged":
@@ -97,6 +100,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             kv_gather=args.kv_gather,
             speculate=args.speculate,
             cuda_graphs=args.cuda_graphs,
+            model_impl=args.model_impl,
         )
         uvicorn.run(
             create_app(config),

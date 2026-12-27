@@ -21,6 +21,7 @@ class ServerConfig:
     kv_gather: str = "copy"
     speculate: int = 0
     cuda_graphs: bool = False
+    model_impl: str = "transformers"
 
 
 @dataclass(frozen=True)
@@ -31,4 +32,5 @@ class ModelConfig:
     device: str = "auto"
     dtype: str = "auto"
     trust_remote_code: bool = False
+    model_impl: str = "transformers"
 

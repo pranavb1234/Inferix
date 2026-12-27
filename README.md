@@ -299,6 +299,33 @@ decoder-only execution structure Inferix will optimize with a paged KV cache.
 Use `--device mps` on Apple Silicon, `--device cuda` on NVIDIA, or `--device cpu`
 for a slow functional test.
 
+### Native Qwen3 forward pass
+
+Inferix can run the Qwen3-0.6B forward pass with its own PyTorch model layers.
+It loads the same safetensors weights, keeps the word embeddings and output head
+tied, and uses the existing scheduler and KV cache interface. The native backend
+supports dense, text-only Qwen3 with standard RoPE and full causal attention.
+Transformers remains the default and still supplies the tokenizer, checkpoint
+metadata, and the dynamic cache interface used by both backends.
+
+```bash
+python3 scripts/check_native_qwen.py --device mps --output metrics/native-logits-check.json
+inferix serve --device mps --batch-size 4 --kv-cache paged --model-impl native
+```
+
+For a matched benchmark, first run the same server command with
+`--model-impl transformers`. Use the five-prompt, concurrency-four streaming
+workload against each server and save each run under a different filename.
+
+```bash
+# While the Transformers backend is running
+python3 scripts/benchmark_prompts.py --count 5 --concurrency 4 --stream \
+  --output metrics/qwen3-transformers-check.jsonl
+# After restarting with the native backend
+python3 scripts/benchmark_prompts.py --count 5 --concurrency 4 --stream \
+  --baseline metrics/qwen3-transformers-check.jsonl --output metrics/qwen3-native-check.jsonl
+```
+
 ## Development
 
 ```bash

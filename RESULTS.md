@@ -130,6 +130,35 @@ request is removed while the active slot stays occupied.
 
 Reports: `playground-batched-json-mps.jsonl` and `playground-batched-sse-mps.jsonl`.
 
+## Native Qwen3 forward pass
+
+The native backend loads the same Qwen3-0.6B checkpoint and runs the model layers
+in PyTorch. On M1 Metal in FP16, **all logits matched exactly at all 33 checked
+positions**. The check covered 12 unpadded prefill positions, 15 valid positions
+from mixed-length prefill, and 6 positions from cached decode. The mixed-length
+test gives unused padding queries a valid attention key so Metal never has to
+compute attention over a fully masked row.
+
+I alternated the two backends over three paired runs. Each run used the same
+five streaming prompts, concurrency four, paged KV, and copy gather. Each
+generated 184 output tokens. The fresh rows report the median across runs.
+
+| Backend | Output tokens/s | Median completion | Median first visible text |
+| --- | ---: | ---: | ---: |
+| Saved Transformers streaming baseline, one run | 16.43 | 5.61 s | 0.43 s |
+| Fresh Transformers, three runs | 14.25 | 6.66 s | 0.59 s |
+| Native, three runs | 15.62 | 6.44 s | 0.58 s |
+
+Native throughput was **9.6% higher than fresh Transformers** and **4.9% below
+the saved baseline**. That spread is reason to treat these as workload results
+rather than a general speedup. The paired HTTP replies matched on 14 of 15
+requests. The one differing prompt also varied across Transformers runs.
+Transformers remains the default and native is selectable with
+`--model-impl native` on the batched server.
+
+Reports: `native-qwen3-logits-checked-mps.json`, `qwen3-transformers-{1,2,3}-mps.jsonl`,
+and `qwen3-native-{1,2,3}-mps.jsonl`.
+
 ## How to record the next result
 
 Update this file with each benchmark milestone. Say what changed, which

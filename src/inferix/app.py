@@ -72,11 +72,16 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
     """Create an Inferix API application with immutable runtime configuration."""
     active_config = config or ServerConfig()
     model_config = ModelConfig(
-        model_id=active_config.model_id, device=active_config.device, dtype=active_config.dtype
+        model_id=active_config.model_id,
+        device=active_config.device,
+        dtype=active_config.dtype,
+        model_impl=active_config.model_impl,
     )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        if active_config.model_impl == "native" and active_config.batch_size < 2:
+            raise ValueError("Native Qwen3 requires a batch size of at least 2")
         if active_config.cuda_graphs:
             if active_config.batch_size < 2:
                 raise ValueError("CUDA Graph decode requires a batch size of at least 2")
@@ -117,7 +122,10 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
         return {
             "model": active_config.model_id,
             "device": active_config.device,
-            "backend": "Batched decode" if batched else "Reference decode",
+            "backend": (
+                "Native batched decode" if batched and active_config.model_impl == "native"
+                else "Batched decode" if batched else "Reference decode"
+            ),
             "streaming": True,
         }
 
