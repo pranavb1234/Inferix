@@ -4,14 +4,17 @@ Inferix is a compact, vLLM-inspired inference engine for serving Qwen models. It
 
 ## Current milestone
 
-Stage 1 provides a runnable FastAPI service foundation:
+Stage 2 adds the single-request reference runtime:
 
 - `GET /health` for liveness and readiness checks
 - `GET /v1/models` for the configured model identifier
 - `inferix serve` command-line entry point
 - Typed configuration and structured application metadata
+- Lazy PyTorch/Transformers checkpoint loading and tokenizer-backed decoding
+- Greedy and temperature/top-p sampling through `inferix generate`
 
-No model weights are loaded yet. Qwen runtime support is the next stage.
+The reference runtime is intentionally single-request. It establishes correctness
+before Inferix takes over prefill/decode batching and KV-cache ownership.
 
 ## Requirements
 
@@ -36,6 +39,23 @@ curl http://127.0.0.1:8000/v1/models
 
 Use `inferix serve --help` to see host, port, model ID, and log-level options.
 
+### Generate with Qwen
+
+Install the optional runtime dependencies, then run one prompt locally:
+
+```bash
+python -m pip install -e ".[runtime,dev]"
+inferix generate "Explain paged KV cache in one sentence." --device auto
+```
+
+The default checkpoint is `Qwen/Qwen3.5-2B`. It is a multimodal model, and this
+first runtime milestone exercises its text-generation path through
+`AutoProcessor` and `AutoModelForMultimodalLM`. Qwen requires a current version
+of Transformers; if its model class is unavailable in a released version, install
+Transformers from its `main` branch as specified by the Qwen model card. Use a
+GPU with enough memory for the selected dtype; CPU is supported for functional
+testing only.
+
 ## Development
 
 ```bash
@@ -46,7 +66,7 @@ pytest
 ## Roadmap
 
 1. Service foundation — complete
-2. Qwen PyTorch runtime and single-request generation
+2. Qwen PyTorch runtime and single-request generation — complete
 3. Streaming OpenAI-compatible API
 4. Request lifecycle, cancellation, and admission control
 5. Continuous batching and paged KV cache

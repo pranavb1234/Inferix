@@ -12,3 +12,13 @@ class ServerConfig:
     port: int = 8000
     log_level: str = "info"
 
+
+@dataclass(frozen=True)
+class ModelConfig:
+    """Configuration for loading a Qwen checkpoint through PyTorch."""
+
+    model_id: str = "Qwen/Qwen3.5-2B"
+    device: str = "auto"
+    dtype: str = "auto"
+    trust_remote_code: bool = False
+

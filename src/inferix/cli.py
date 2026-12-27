@@ -7,7 +7,8 @@ from typing import Optional
 import uvicorn
 
 from inferix.app import create_app
-from inferix.config import ServerConfig
+from inferix.config import ModelConfig, ServerConfig
+from inferix.runtime import GenerationRequest, QwenRuntime
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -23,7 +24,30 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("critical", "error", "warning", "info", "debug", "trace"),
         help="Server logging verbosity.",
     )
+    generate = subcommands.add_parser(
+        "generate", help="Generate text using one local Qwen request."
+    )
+    generate.add_argument("prompt", help="Prompt to generate from.")
+    _add_model_options(generate)
     return parser
+
+
+def _add_model_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--model-id", default="Qwen/Qwen3.5-2B", help="Model identifier or path.")
+    parser.add_argument("--device", default="auto", help="PyTorch device: auto, cuda, mps, or cpu.")
+    parser.add_argument(
+        "--dtype",
+        default="auto",
+        choices=("auto", "float16", "bfloat16", "float32"),
+        help="PyTorch model dtype.",
+    )
+    parser.add_argument(
+        "--max-new-tokens", type=int, default=128, help="Maximum generated tokens."
+    )
+    parser.add_argument(
+        "--temperature", type=float, default=0.7, help="Sampling temperature; 0 is greedy."
+    )
+    parser.add_argument("--top-p", type=float, default=0.9, help="Nucleus sampling probability.")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
@@ -41,6 +65,19 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             port=config.port,
             log_level=config.log_level,
         )
+    if args.command == "generate":
+        runtime = QwenRuntime(
+            ModelConfig(model_id=args.model_id, device=args.device, dtype=args.dtype)
+        )
+        result = runtime.generate(
+            GenerationRequest(
+                prompt=args.prompt,
+                max_new_tokens=args.max_new_tokens,
+                temperature=args.temperature,
+                top_p=args.top_p,
+            )
+        )
+        print(result.text)
 
 
 if __name__ == "__main__":
