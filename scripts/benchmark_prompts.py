@@ -157,6 +157,9 @@ def main() -> None:
         "--shared-prefix-repeats", type=int, default=0, help="Repeat a shared system prompt."
     )
     parser.add_argument(
+        "--mixed-prefill", action="store_true", help="Make every third prompt long."
+    )
+    parser.add_argument(
         "--warmup-batches", type=int, default=0, help="Extra concurrent warm-up rounds."
     )
     args = parser.parse_args()
@@ -168,6 +171,12 @@ def main() -> None:
         parser.error("--warmup-batches must be non-negative")
     if not 0 <= args.shared_prefix_repeats <= 64:
         parser.error("--shared-prefix-repeats must be between 0 and 64")
+    if args.mixed_prefill and (not args.shared_prefix_repeats or args.count < 2):
+        parser.error("--mixed-prefill requires a shared prefix and at least two prompts")
+    workload = [
+        (limit, prompt, args.shared_prefix_repeats if not args.mixed_prefill or i % 3 == 0 else 0)
+        for i, (limit, prompt) in enumerate(PROMPTS[: args.count])
+    ]
     url = args.base_url.rstrip("/") + "/v1/chat/completions"
     rows = []
     try:
@@ -176,12 +185,14 @@ def main() -> None:
             baseline = [
                 json.loads(line) for line in args.baseline.read_text().splitlines() if line.strip()
             ]
-            workload = [(row["max_tokens"], row["prompt"]) for row in baseline]
-            if workload != list(PROMPTS[: args.count]) or any(
+            baseline_workload = [
+                (row["max_tokens"], row["prompt"], row.get("shared_prefix_repeats", 0))
+                for row in baseline
+            ]
+            if workload != baseline_workload or any(
                 row.get("concurrency", 1) != args.concurrency
                 or row.get("warmup_batches", 0) != args.warmup_batches
                 or row["temperature"] != 0
-                or row.get("shared_prefix_repeats", 0) != args.shared_prefix_repeats
                 for row in baseline
             ):
                 parser.error("Baseline must match prompts, prefix, sampling, concurrency, warm-up")
@@ -192,10 +203,10 @@ def main() -> None:
             if any(row["model"] != warmup["model"] for row in baseline):
                 parser.error("Baseline used a different model")
             def measure(case):
-                max_tokens, prompt = case
-                row = send_prompt(
-                    url, prompt, max_tokens, args.timeout, args.stream, args.shared_prefix_repeats
-                )
+                max_tokens, prompt, repeats = case
+                row = send_prompt(url, prompt, max_tokens, args.timeout, args.stream, repeats)
+                if args.mixed_prefill:
+                    row["prompt_group"] = "long" if repeats else "short"
                 row["elapsed_ms"] = (perf_counter() - start) * 1000
                 row["concurrency"] = args.concurrency
                 row["warmup_batches"] = args.warmup_batches
@@ -212,7 +223,7 @@ def main() -> None:
                     for future in warmups:
                         future.result()
                 start = perf_counter()
-                for index, row in enumerate(workers.map(measure, PROMPTS[: args.count]), start=1):
+                for index, row in enumerate(workers.map(measure, workload), start=1):
                     row["case"] = index
                     output.write(json.dumps(row) + "\n")
                     output.flush()
@@ -252,6 +263,16 @@ def main() -> None:
     first_text_times = [row["first_text_ms"] for row in rows if row["first_text_ms"] is not None]
     if first_text_times:
         print(f"Median time to first text: {median(first_text_times):.1f} ms")
+    if args.mixed_prefill and args.stream:
+        for label, report in (("Baseline", baseline), ("Current", rows)):
+            for group in ("short", "long"):
+                times = [
+                    row["first_text_ms"] for row in report
+                    if bool(row.get("shared_prefix_repeats")) == (group == "long")
+                    and row["first_text_ms"] is not None
+                ]
+                if times:
+                    print(f"{label} {group} prompts: {median(times):.1f} ms to first text")
     if args.shared_prefix_repeats:
         cached = [
             row["usage"].get("prompt_tokens_details", {}).get("cached_tokens", 0) for row in rows

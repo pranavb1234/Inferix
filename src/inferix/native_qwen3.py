@@ -157,6 +157,7 @@ class NativeQwen3(nn.Module):
         past_key_values=None,
         use_cache=True,
         logits_to_keep: int = 0,
+        return_logits: bool = True,
     ):
         cache = past_key_values
         if use_cache and cache is None:
@@ -172,7 +173,7 @@ class NativeQwen3(nn.Module):
         x = self.model.embed_tokens(input_ids)
         for layer in self.model.layers:
             x = layer(x, cos, sin, mask, cache)
-        logits = self.lm_head(self.model.norm(x)[:, -logits_to_keep:, :])
+        logits = self.lm_head(self.model.norm(x)[:, -logits_to_keep:, :]) if return_logits else None
         return SimpleNamespace(logits=logits, past_key_values=cache)
 
 

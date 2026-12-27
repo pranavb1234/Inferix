@@ -33,6 +33,8 @@ class Sequence:
     pages: list[int] = field(default_factory=list)
     prompt_ids: list[int] = field(default_factory=list)
     reused_prompt_tokens: int = 0
+    prefill_inputs: Any = None
+    prefill_offset: int = 0
     cancel_event: Optional[Event] = None
     on_text: Optional[Callable[[str], None]] = None
     streamer: Any = None
@@ -105,6 +107,7 @@ class BatchedRuntime(QwenRuntime):
         cuda_graphs: bool = False,
         speculate: int = 0,
         prefix_cache_pages: int = 0,
+        prefill_chunk_size: int = 0,
     ) -> None:
         super().__init__(config)
         self.batch_size = batch_size
@@ -112,6 +115,10 @@ class BatchedRuntime(QwenRuntime):
             raise ValueError("Prefix cache capacity must be between 0 and 256 pages")
         if prefix_cache_pages and (not paged or config.model_impl != "native"):
             raise ValueError("Prefix caching requires native Qwen3 with a paged KV cache")
+        if not 0 <= prefill_chunk_size <= MAX_CONTEXT:
+            raise ValueError("Prefill chunk size must be between 0 and 4096")
+        if prefill_chunk_size and (not paged or config.model_impl != "native"):
+            raise ValueError("Chunked prefill requires native Qwen3 with a paged KV cache")
         capacity = batch_size * (MAX_CONTEXT // PAGE_SIZE) + prefix_cache_pages
         pool_type = IndexedPagePool if indexed_gather else PagePool
         self.page_pool = pool_type(PAGE_SIZE, capacity) if paged else None
@@ -121,6 +128,10 @@ class BatchedRuntime(QwenRuntime):
         )
         self.cuda_decode = CudaDecode(batch_size) if cuda_graphs else None
         self.speculate = speculate
+        self.prefill_chunk_size = prefill_chunk_size
+        self.prefill_stats = dict(
+            chunks=0, intermediate_chunks=0, max_chunk_tokens=0, decode_steps_during_prefill=0
+        )
         self.speculation_stats = dict(verification_steps=0, proposed_tokens=0, accepted_tokens=0)
         self.pending = PendingSequences(queue_size)
         self.worker = Thread(target=self._run, daemon=True, name="inferix-batching")
@@ -146,6 +157,7 @@ class BatchedRuntime(QwenRuntime):
 
     def _run(self) -> None:
         active = []
+        prefilling: deque[Sequence] = deque()
         while True:
             for item in self.pending.retire_cancelled():
                 if item.future.set_running_or_notify_cancel():
@@ -157,13 +169,19 @@ class BatchedRuntime(QwenRuntime):
                 else:
                     alive.append(item)
             active = alive
-            if len(active) < self.batch_size:
+            for _ in range(len(prefilling)):
+                item = prefilling.popleft()
+                if item.cancelled:
+                    self._complete(item, "cancelled")
+                else:
+                    prefilling.append(item)
+            if len(active) + len(prefilling) < self.batch_size:
                 try:
-                    sequence = self.pending.take(block=not active)
+                    sequence = self.pending.take(block=not active and not prefilling)
                 except Empty:
                     sequence = False
                 if sequence is None:
-                    for item in active:
+                    for item in (*active, *prefilling):
                         self._release(item)
                         item.future.set_exception(RuntimeError("Inference worker is shutting down"))
                     return
@@ -174,14 +192,30 @@ class BatchedRuntime(QwenRuntime):
                             continue
                         sequence.on_start()
                         self.load()
-                        with self._inference_context():
-                            if self._prefill(sequence):
-                                active.append(sequence)
+                        if self.prefill_chunk_size:
+                            prefilling.append(sequence)
+                        else:
+                            with self._inference_context():
+                                if self._prefill(sequence):
+                                    active.append(sequence)
                     except Exception as error:
                         self._release(sequence)
                         sequence.future.set_exception(error)
+            if prefilling:
+                item = prefilling.popleft()
+                try:
+                    with self._inference_context():
+                        if self._prefill_chunk(item):
+                            active.append(item)
+                        elif not item.future.done():
+                            prefilling.append(item)
+                except Exception as error:
+                    self._release(item)
+                    item.future.set_exception(error)
             if active:
                 try:
+                    if prefilling:
+                        self.prefill_stats["decode_steps_during_prefill"] += 1
                     with self._inference_context():
                         active = self._decode(active)
                 except Exception as error:
@@ -195,6 +229,21 @@ class BatchedRuntime(QwenRuntime):
         if sequence.cancelled:
             self._complete(sequence, "cancelled")
             return False
+        encoded = self._prepare_prefill(sequence)
+        if self.prefix_cache is not None:
+            return self._prefill_with_prefix(sequence, encoded)
+        output = self._model(**encoded, use_cache=True, logits_to_keep=1)
+        if not self._append(sequence, output.logits[0, -1]):
+            return False
+        if self.page_pool is None:
+            sequence.cache = output.past_key_values
+        else:
+            self.page_pool.write(
+                sequence.pages, 0, output.past_key_values.layers, 0, sequence.prompt_tokens
+            )
+        return True
+
+    def _prepare_prefill(self, sequence: Sequence) -> Any:
         encoded = self._encode(sequence.request)
         sequence.prompt_tokens = int(encoded["input_ids"].shape[-1])
         if sequence.prompt_tokens + sequence.request.max_new_tokens > MAX_CONTEXT:
@@ -209,23 +258,16 @@ class BatchedRuntime(QwenRuntime):
             sequence.streamer.on_finalized_text = (
                 lambda text, stream_end=False: callback(text) if text else None
             )
-        if self.prefix_cache is not None:
-            return self._prefill_with_prefix(sequence, encoded)
-        output = self._model(**encoded, use_cache=True, logits_to_keep=1)
-        if not self._append(sequence, output.logits[0, -1]):
-            return False
-        if self.page_pool is None:
-            sequence.cache = output.past_key_values
-        else:
-            self.page_pool.write(
-                sequence.pages, 0, output.past_key_values.layers, 0, sequence.prompt_tokens
-            )
-        return True
+        return encoded
 
-    def _prefill_with_prefix(self, sequence: Sequence, encoded: Any) -> bool:
+    def _acquire_prefix(self, sequence: Sequence) -> int:
         sequence.pages = self.prefix_cache.acquire(sequence.prompt_ids)
         reused = len(sequence.pages) * self.page_pool.page_size
         sequence.reused_prompt_tokens = reused
+        return reused
+
+    def _prefill_with_prefix(self, sequence: Sequence, encoded: Any) -> bool:
+        reused = self._acquire_prefix(sequence)
         inputs = dict(encoded)
         if reused:
             inputs["input_ids"] = encoded["input_ids"][:, reused:]
@@ -236,6 +278,44 @@ class BatchedRuntime(QwenRuntime):
                 sequence.pages, reused, output.past_key_values.layers, 0,
                 sequence.prompt_tokens - reused,
             )
+            self.prefix_cache.remember(sequence.prompt_ids, sequence.pages)
+        return self._append(sequence, output.logits[0, -1])
+
+    def _prefill_chunk(self, sequence: Sequence) -> bool:
+        if sequence.cancelled:
+            self._complete(sequence, "cancelled")
+            return False
+        if sequence.prefill_inputs is None:
+            sequence.prefill_inputs = self._prepare_prefill(sequence)
+            if self.prefix_cache is not None:
+                sequence.prefill_offset = self._acquire_prefix(sequence)
+        start = sequence.prefill_offset
+        end = min(start + self.prefill_chunk_size, sequence.prompt_tokens)
+        final = end == sequence.prompt_tokens
+        encoded = sequence.prefill_inputs
+        padding = encoded.get("attention_mask")
+        output = self._model(
+            input_ids=encoded["input_ids"][:, start:end],
+            attention_mask=padding[:, :end] if padding is not None else None,
+            past_key_values=self._pack_cache([sequence], [start]) if start else None,
+            use_cache=True,
+            logits_to_keep=1,
+            return_logits=final,
+        )
+        self.prefill_stats["chunks"] += 1
+        self.prefill_stats["intermediate_chunks"] += not final
+        self.prefill_stats["max_chunk_tokens"] = max(
+            self.prefill_stats["max_chunk_tokens"], end - start
+        )
+        if sequence.cancelled:
+            self._complete(sequence, "cancelled")
+            return False
+        self.page_pool.write(sequence.pages, start, output.past_key_values.layers, 0, end - start)
+        sequence.prefill_offset = end
+        if not final:
+            return False
+        sequence.prefill_inputs = None
+        if self.prefix_cache is not None:
             self.prefix_cache.remember(sequence.prompt_ids, sequence.pages)
         return self._append(sequence, output.logits[0, -1])
 
@@ -376,6 +456,7 @@ class BatchedRuntime(QwenRuntime):
         if self.page_pool is not None:
             self.page_pool.release(sequence.pages)
         sequence.cache = None
+        sequence.prefill_inputs = None
 
     def _append(self, sequence: Sequence, logits: Any) -> bool:
         import torch

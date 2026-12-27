@@ -96,6 +96,7 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
                 speculate=active_config.speculate,
                 cuda_graphs=active_config.cuda_graphs,
                 prefix_cache_pages=active_config.prefix_cache_pages,
+                prefill_chunk_size=active_config.prefill_chunk_size,
             )
             app.state.runtime = batched
             try:
@@ -248,6 +249,8 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
                 metrics["speculation"] = backend.speculation_stats.copy()
             if backend.prefix_cache is not None:
                 metrics["prefix_cache"] = backend.prefix_cache.stats()
+            if backend.prefill_chunk_size:
+                metrics["chunked_prefill"] = backend.prefill_stats.copy()
         return metrics
 
     return app

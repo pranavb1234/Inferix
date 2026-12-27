@@ -23,6 +23,7 @@ class ServerConfig:
     cuda_graphs: bool = False
     model_impl: str = "transformers"
     prefix_cache_pages: int = 0
+    prefill_chunk_size: int = 0
 
 
 @dataclass(frozen=True)

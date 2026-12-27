@@ -185,6 +185,34 @@ Prefix caching stays opt-in.
 
 Reports: `prefix-off-{1,2,3}-mps.jsonl` and `prefix-on-{1,2,3}-mps.jsonl`.
 
+## Chunked prefill on mixed short and long prompts
+
+Both arms used native Qwen3-0.6B in FP16 on the M1, with paged KV, copy gather,
+streaming, concurrency four, and prefix caching off. Each run had four short
+prompts (19–23 tokens) and two long prompts (709–712 tokens), and generated 280
+output tokens. We alternated the order across three paired runs. The table
+shows medians across runs.
+
+| Metric | Chunking off | 128-token chunks |
+| --- | ---: | ---: |
+| Short prompts, first visible text | 1.22 s | 0.51 s |
+| Long prompts, first visible text | 2.67 s | 5.71 s |
+| Median time to finish, all prompts | 17.59 s | 15.55 s |
+| Output throughput | 8.38 tok/s | 8.96 tok/s |
+
+The short replies began **59% sooner**. The long prompts took **2.14× as long**
+to show first text. Median throughput rose about **7%**, but the ranges
+overlapped (8.28–9.24 tok/s off and 6.82–9.21 tok/s on). The clearest result
+is the latency tradeoff between short and long prompts. Chunking stays opt-in.
+
+All **18 paired replies matched exactly**. Each chunked run recorded 12 decode
+steps while a prompt was unfinished. A Metal test also matched full-prefill
+output when a chunk crossed a KV page boundary and verified that cancelling
+between chunks released that request's pages.
+
+Reports: `chunked-prefill-off-{1,2,3}-mps.jsonl` and
+`chunked-prefill-on-{1,2,3}-mps.jsonl`.
+
 ## How to record the next result
 
 Update this file with each benchmark milestone. Say what changed, which

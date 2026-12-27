@@ -20,6 +20,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--model-id", default="Qwen/Qwen3-0.6B", help="Model identifier.")
     serve.add_argument("--model-impl", choices=("transformers", "native"), default="transformers")
     serve.add_argument("--prefix-cache-pages", type=int, default=0, help="Retained prefix pages.")
+    serve.add_argument("--prefill-chunk-size", type=int, default=0, help="Prompt tokens per chunk.")
     serve.add_argument("--batch-size", type=int, default=1, help="Use 2–8 for batched decoding.")
     serve.add_argument("--queue-size", type=int, default=32, help="Pending batched requests.")
     serve.add_argument("--kv-cache", choices=("dense", "paged"), default="dense")
@@ -81,6 +82,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             parser.error("--prefix-cache-pages must be between 0 and 256")
         if args.prefix_cache_pages and (args.model_impl != "native" or args.kv_cache != "paged"):
             parser.error("--prefix-cache-pages requires --model-impl native and --kv-cache paged")
+        if not 0 <= args.prefill_chunk_size <= 4096:
+            parser.error("--prefill-chunk-size must be between 0 and 4096")
+        if args.prefill_chunk_size and (args.model_impl != "native" or args.kv_cache != "paged"):
+            parser.error("--prefill-chunk-size requires --model-impl native and --kv-cache paged")
         if args.kv_cache == "paged" and args.batch_size == 1:
             parser.error("--kv-cache paged requires --batch-size of at least 2")
         if args.kv_gather == "indexed" and args.kv_cache != "paged":
@@ -107,6 +112,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             cuda_graphs=args.cuda_graphs,
             model_impl=args.model_impl,
             prefix_cache_pages=args.prefix_cache_pages,
+            prefill_chunk_size=args.prefill_chunk_size,
         )
         uvicorn.run(
             create_app(config),

@@ -328,6 +328,34 @@ decoder-only execution structure Inferix will optimize with a paged KV cache.
 Use `--device mps` on Apple Silicon, `--device cuda` on NVIDIA, or `--device cpu`
 for a slow functional test.
 
+### Compare chunked prefill on Apple Silicon
+
+Chunked prefill is opt-in for the native paged backend. The worker rotates
+unfinished prompts through a token-limited prefill step, then gives active
+requests a decode step. These are separate model calls. Intermediate chunks
+store KV pages and skip the vocabulary projection, which is needed only
+at the end of the prompt. Prefix caching can be enabled separately.
+
+```bash
+# Start the native control server with chunking and prefix caching off.
+inferix serve --device mps --batch-size 4 --kv-cache paged --model-impl native
+# In the client terminal
+python3 scripts/benchmark_prompts.py --count 6 --concurrency 4 --stream \
+  --mixed-prefill --shared-prefix-repeats 18 --output metrics/chunked-off.jsonl
+# Restart the server with 128-token chunks.
+inferix serve --device mps --batch-size 4 --kv-cache paged --model-impl native \
+  --prefill-chunk-size 128
+# In the client terminal
+python3 scripts/benchmark_prompts.py --count 6 --concurrency 4 --stream \
+  --mixed-prefill --shared-prefix-repeats 18 --baseline metrics/chunked-off.jsonl \
+  --output metrics/chunked-on.jsonl
+```
+
+The driver makes every third prompt long and reports first-text latency
+separately for the long and short groups. Compare both groups alongside
+aggregate output throughput. `/v1/metrics` reports the largest observed chunk
+and how often decode ran while a prefill was still unfinished.
+
 ### Native Qwen3 forward pass
 
 Inferix can run the Qwen3-0.6B forward pass with its own PyTorch model layers.
@@ -373,4 +401,5 @@ pytest
 7. Greedy prompt-lookup speculative decoding (opt-in)
 8. Browser playground and benchmarks available; release tooling pending
 9. Prefix caching for the native paged backend (opt-in)
+10. Chunked prefill for the native paged backend (opt-in)
 
