@@ -108,6 +108,28 @@ through completion, and returned a cancelled finish event after a stop request.
 These are functionality checks. The engine throughput baselines above still
 apply to their original workloads.
 
+## Batched streaming and Stop
+
+Five matched prompts ran on the same M1 server at concurrency four, with paged
+KV and copy gather in both arms. These were single runs, each after a warm-up.
+
+| Response mode | Median completion latency | Output tokens/s | Median first visible text |
+| --- | ---: | ---: | ---: |
+| Full JSON reply | 6.13 s | 16.19 | — |
+| Streamed reply | 5.61 s | 16.43 | 0.43 s |
+
+Both runs generated 184 tokens, and all five answers matched exactly. This small
+test showed similar throughput while streaming made part of the reply visible
+sooner. The first-text timing is a client measurement of visible text.
+
+On the live M1 server, two streams overlapped. Stopping one left the other
+running, and closing a separate stream also cancelled its request. Live KV pages
+returned to zero. The playground Stop handler was exercised with a test client
+against the real server. A scheduler test also verified that a cancelled queued
+request is removed while the active slot stays occupied.
+
+Reports: `playground-batched-json-mps.jsonl` and `playground-batched-sse-mps.jsonl`.
+
 ## How to record the next result
 
 Update this file with each benchmark milestone. Say what changed, which

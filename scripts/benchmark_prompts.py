@@ -66,22 +66,52 @@ PROMPTS = (
 )
 
 
-def send_prompt(url: str, prompt: str, max_tokens: int, timeout: float) -> dict:
+def read_stream(response, start: float) -> tuple:
+    chunks = []
+    first_text = None
+    final = None
+    for line in response:
+        if not line.startswith(b"data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == b"[DONE]":
+            if final is None or "usage" not in final:
+                raise ValueError("Stream returned no token usage; use the batched backend")
+            return final, "".join(chunks), first_text
+        event = json.loads(payload)
+        if "error" in event:
+            raise ValueError(event["error"]["message"])
+        choice = event["choices"][0]
+        text = choice["delta"].get("content")
+        if text:
+            if first_text is None:
+                first_text = round((perf_counter() - start) * 1000, 3)
+            chunks.append(text)
+        if choice["finish_reason"] is not None:
+            final = event
+    raise ValueError("Stream ended without [DONE]")
+
+
+def send_prompt(url: str, prompt: str, max_tokens: int, timeout: float, stream=False) -> dict:
     payload = {
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": max_tokens,
         "temperature": 0,
-        "stream": False,
+        "stream": stream,
     }
     request = Request(
         url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"}
     )
     start = perf_counter()
     with urlopen(request, timeout=timeout) as response:
-        raw_body = response.read()
+        if stream:
+            body, text, first_text = read_stream(response, start)
+        else:
+            body = json.loads(response.read())
+            text = body["choices"][0]["message"]["content"]
+            first_text = None
         latency_ms = (perf_counter() - start) * 1000
         request_id = response.headers.get("X-Request-ID")
-    body = json.loads(raw_body)
     choice = body["choices"][0]
     return {
         "request_id": request_id,
@@ -92,7 +122,9 @@ def send_prompt(url: str, prompt: str, max_tokens: int, timeout: float) -> dict:
         "client_latency_ms": round(latency_ms, 3),
         "usage": body["usage"],
         "finish_reason": choice["finish_reason"],
-        "text": choice["message"]["content"],
+        "text": text,
+        "stream": stream,
+        "first_text_ms": first_text,
     }
 
 
@@ -106,6 +138,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("metrics/prompt-baseline.jsonl"))
     parser.add_argument("--concurrency", type=int, default=1, help="Maximum requests in flight.")
     parser.add_argument("--baseline", type=Path, help="Compare with a previous client report.")
+    parser.add_argument("--stream", action="store_true", help="Measure batched SSE and first text.")
     parser.add_argument(
         "--warmup-batches", type=int, default=0, help="Extra concurrent warm-up rounds."
     )
@@ -135,12 +168,12 @@ def main() -> None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("x", encoding="utf-8") as output:
             print("Warming up the model (excluded from the client report)...", flush=True)
-            warmup = send_prompt(url, "Reply with the word ready.", 8, args.timeout)
+            warmup = send_prompt(url, "Reply with the word ready.", 8, args.timeout, args.stream)
             if any(row["model"] != warmup["model"] for row in baseline):
                 parser.error("Baseline used a different model")
             def measure(case):
                 max_tokens, prompt = case
-                row = send_prompt(url, prompt, max_tokens, args.timeout)
+                row = send_prompt(url, prompt, max_tokens, args.timeout, args.stream)
                 row["elapsed_ms"] = (perf_counter() - start) * 1000
                 row["concurrency"] = args.concurrency
                 row["warmup_batches"] = args.warmup_batches
@@ -149,7 +182,9 @@ def main() -> None:
             with ThreadPoolExecutor(max_workers=args.concurrency) as workers:
                 for _ in range(args.warmup_batches):
                     warmups = [
-                        workers.submit(send_prompt, url, PROMPTS[5][1], 32, args.timeout)
+                        workers.submit(
+                            send_prompt, url, PROMPTS[5][1], 32, args.timeout, args.stream
+                        )
                         for _ in range(args.concurrency)
                     ]
                     for future in warmups:
@@ -192,6 +227,9 @@ def main() -> None:
         exact = sum(old["text"] == new["text"] for old, new in zip(baseline, rows))
         print(f"Exact text matches: {exact}/{len(rows)}")
     print(f"Current:  {summarize(rows)}")
+    first_text_times = [row["first_text_ms"] for row in rows if row["first_text_ms"] is not None]
+    if first_text_times:
+        print(f"Median time to first text: {median(first_text_times):.1f} ms")
     print(f"Saved {len(rows)} measured requests to {args.output}")
 
 

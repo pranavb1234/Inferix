@@ -175,6 +175,7 @@ composer.addEventListener("submit", async (event) => {
     updateControls();
     if (streaming) {
       await readStream(response, (chunk) => {
+        if (chunk.error) throw new Error(chunk.error.message || "Generation failed.");
         const choice = chunk.choices?.[0];
         if (choice?.delta?.content) {
           firstText ??= performance.now() - start;
@@ -183,6 +184,7 @@ composer.addEventListener("submit", async (event) => {
           scrollToLatest();
         }
         if (choice?.finish_reason) reason = choice.finish_reason;
+        if (chunk.usage) outputTokens = chunk.usage.completion_tokens;
       });
     } else {
       const payload = await response.json();

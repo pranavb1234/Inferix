@@ -1,11 +1,12 @@
 """Continuous batching with per-request KV caches for the Qwen3 reference model."""
 
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, field
-from queue import Empty, Full, Queue
-from threading import Thread
-from typing import Any
+from queue import Empty
+from threading import Condition, Event, Thread
+from typing import Any, Optional
 
 from inferix.cuda_decode import CudaDecode
 from inferix.paged_cache import IndexedPagePool, PagePool
@@ -30,10 +31,62 @@ class Sequence:
     cache: Any = None
     pages: list[int] = field(default_factory=list)
     prompt_ids: list[int] = field(default_factory=list)
+    cancel_event: Optional[Event] = None
+    on_text: Optional[Callable[[str], None]] = None
+    streamer: Any = None
+
+    @property
+    def cancelled(self) -> bool:
+        return self.cancel_event is not None and self.cancel_event.is_set()
 
     @property
     def cached_tokens(self) -> int:
         return self.prompt_tokens + len(self.tokens) - 1
+
+
+class PendingSequences:
+    """Bounded FIFO that can retire cancelled work even while all slots are busy."""
+
+    def __init__(self, capacity: int) -> None:
+        self.capacity = capacity
+        self.items: deque[Sequence] = deque()
+        self.ready = Condition()
+        self.closed = False
+
+    def put(self, sequence: Sequence) -> None:
+        with self.ready:
+            if self.closed:
+                raise RuntimeError("Inference worker is shutting down")
+            if len(self.items) >= self.capacity:
+                raise QueueFull("Inference queue is full")
+            self.items.append(sequence)
+            self.ready.notify()
+
+    def take(self, block: bool) -> Optional[Sequence]:
+        with self.ready:
+            if block:
+                self.ready.wait_for(lambda: self.items or self.closed)
+            if self.items:
+                return self.items.popleft()
+            if self.closed:
+                return None
+            raise Empty
+
+    def retire_cancelled(self) -> list[Sequence]:
+        with self.ready:
+            cancelled = []
+            for _ in range(len(self.items)):
+                item = self.items.popleft()
+                if item.cancelled:
+                    cancelled.append(item)
+                else:
+                    self.items.append(item)
+            return cancelled
+
+    def close(self) -> None:
+        with self.ready:
+            self.closed = True
+            self.ready.notify()
 
 
 class BatchedRuntime(QwenRuntime):
@@ -58,28 +111,42 @@ class BatchedRuntime(QwenRuntime):
         self.cuda_decode = CudaDecode(batch_size) if cuda_graphs else None
         self.speculate = speculate
         self.speculation_stats = dict(verification_steps=0, proposed_tokens=0, accepted_tokens=0)
-        self.pending: Queue = Queue(maxsize=queue_size)
+        self.pending = PendingSequences(queue_size)
         self.worker = Thread(target=self._run, daemon=True, name="inferix-batching")
         self.worker.start()
 
-    def submit(self, request: GenerationRequest, on_start: Callable[[], None]) -> Future:
-        sequence = Sequence(request, Future(), on_start)
-        try:
-            self.pending.put_nowait(sequence)
-        except Full as error:
-            raise QueueFull("Inference queue is full") from error
+    def submit(
+        self,
+        request: GenerationRequest,
+        on_start: Callable[[], None],
+        *,
+        cancel_event: Optional[Event] = None,
+        on_text: Optional[Callable[[str], None]] = None,
+    ) -> Future:
+        sequence = Sequence(request, Future(), on_start, cancel_event=cancel_event, on_text=on_text)
+        self.pending.put(sequence)
         return sequence.future
 
     def close(self) -> None:
-        self.pending.put(None)
+        self.pending.close()
         self.worker.join()
 
     def _run(self) -> None:
         active = []
         while True:
+            for item in self.pending.retire_cancelled():
+                if item.future.set_running_or_notify_cancel():
+                    self._complete(item, "cancelled")
+            alive = []
+            for item in active:
+                if item.cancelled:
+                    self._complete(item, "cancelled")
+                else:
+                    alive.append(item)
+            active = alive
             if len(active) < self.batch_size:
                 try:
-                    sequence = self.pending.get(block=not active, timeout=None)
+                    sequence = self.pending.take(block=not active)
                 except Empty:
                     sequence = False
                 if sequence is None:
@@ -89,6 +156,9 @@ class BatchedRuntime(QwenRuntime):
                     return
                 if sequence and sequence.future.set_running_or_notify_cancel():
                     try:
+                        if sequence.cancelled:
+                            self._complete(sequence, "cancelled")
+                            continue
                         sequence.on_start()
                         self.load()
                         with self._inference_context():
@@ -109,12 +179,23 @@ class BatchedRuntime(QwenRuntime):
                     active = []
 
     def _prefill(self, sequence: Sequence) -> bool:
+        if sequence.cancelled:
+            self._complete(sequence, "cancelled")
+            return False
         encoded = self._encode(sequence.request)
         sequence.prompt_tokens = int(encoded["input_ids"].shape[-1])
         if sequence.prompt_tokens + sequence.request.max_new_tokens > MAX_CONTEXT:
             raise ValueError("Batched requests allow up to 4096 prompt and output tokens combined")
         if self.speculate and sequence.request.temperature == 0:
             sequence.prompt_ids = encoded["input_ids"][0].tolist()
+        if sequence.on_text is not None:
+            from transformers import TextStreamer
+
+            callback = sequence.on_text
+            sequence.streamer = TextStreamer(self._tokenizer, skip_special_tokens=True)
+            sequence.streamer.on_finalized_text = (
+                lambda text, stream_end=False: callback(text) if text else None
+            )
         output = self._model(**encoded, use_cache=True, logits_to_keep=1)
         if not self._append(sequence, output.logits[0, -1]):
             return False
@@ -282,20 +363,34 @@ class BatchedRuntime(QwenRuntime):
         return self._accept_token(sequence, token)
 
     def _accept_token(self, sequence: Sequence, token: int) -> bool:
+        if sequence.cancelled:
+            self._complete(sequence, "cancelled")
+            return False
         sequence.tokens.append(token)
+        if sequence.streamer is not None:
+            import torch
+
+            sequence.streamer.put(torch.tensor([token]))
         config = self._model.generation_config
         request = sequence.request
         eos = config.eos_token_id
         stopped = token in eos if isinstance(eos, (list, tuple)) else token == eos
         if not stopped and len(sequence.tokens) < request.max_new_tokens:
             return True
+        reason = "length" if len(sequence.tokens) == request.max_new_tokens else "stop"
+        self._complete(sequence, reason)
+        return False
+
+    def _complete(self, sequence: Sequence, reason: str) -> None:
         self._release(sequence)
+        if sequence.streamer is not None and reason != "cancelled":
+            sequence.streamer.end()
         sequence.future.set_result(
             GenerationResult(
-                self._tokenizer.decode(sequence.tokens, skip_special_tokens=True),
+                self._tokenizer.decode(sequence.tokens, skip_special_tokens=True)
+                if sequence.tokens and reason != "cancelled" else "",
                 sequence.prompt_tokens,
                 len(sequence.tokens),
-                "length" if len(sequence.tokens) == request.max_new_tokens else "stop",
+                reason,
             )
         )
-        return False

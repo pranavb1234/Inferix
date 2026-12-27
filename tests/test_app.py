@@ -51,7 +51,7 @@ def test_playground_serves_assets_and_detects_streaming_mode() -> None:
             "model": config.model_id,
             "device": "mps",
             "backend": "Batched decode",
-            "streaming": False,
+            "streaming": True,
         }
 
 

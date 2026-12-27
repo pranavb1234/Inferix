@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 import uuid
+from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
@@ -18,11 +19,35 @@ from inferix import __version__
 from inferix.batching import BatchedRuntime, QueueFull
 from inferix.config import ModelConfig, ServerConfig
 from inferix.cuda_decode import require_cuda
-from inferix.lifecycle import RequestRegistry
+from inferix.lifecycle import RequestRecord, RequestRegistry, RequestStatus
 from inferix.metrics import MetricsRecorder
 from inferix.runtime import ChatMessage, GenerationRequest, QwenRuntime
 
 PLAYGROUND = Path(__file__).with_name("playground")
+
+
+class BatchedStreamResponse(StreamingResponse):
+    """Signal the worker even if the socket closes before the first yield."""
+
+    def __init__(self, content, registry: RequestRegistry, record: RequestRecord) -> None:
+        super().__init__(
+            content,
+            media_type="text/event-stream",
+            headers={
+                "X-Request-ID": record.request_id,
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
+        self.registry = registry
+        self.record = record
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.registry.cancel(self.record.request_id)
+
 
 
 class ChatMessageInput(BaseModel):
@@ -93,7 +118,7 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
             "model": active_config.model_id,
             "device": active_config.device,
             "backend": "Batched decode" if batched else "Reference decode",
-            "streaming": not batched,
+            "streaming": True,
         }
 
     @app.get("/health", tags=["system"])
@@ -116,10 +141,6 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
     @app.post("/v1/chat/completions", tags=["chat"])
     async def create_chat_completion(request: ChatCompletionInput, response: Response) -> Any:
         backend = app.state.runtime
-        if request.stream and isinstance(backend, BatchedRuntime):
-            raise HTTPException(
-                status_code=400, detail="Batched chat currently requires stream=false"
-            )
         if request.model is not None and request.model != active_config.model_id:
             raise HTTPException(status_code=404, detail=f"Model not loaded: {request.model}")
         try:
@@ -139,6 +160,11 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
         created_at = int(time.time())
         record = app.state.requests.create(cancellable=request.stream)
         response.headers["X-Request-ID"] = record.request_id
+        if request.stream and isinstance(backend, BatchedRuntime):
+            return _open_batched_stream(
+                backend, generation_request, app.state.requests, app.state.metrics, record,
+                completion_id, created_at, active_config.model_id,
+            )
         if request.stream:
             return StreamingResponse(
                 _stream_chat_completion(
@@ -218,6 +244,97 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
         return metrics
 
     return app
+
+
+def _open_batched_stream(
+    runtime: BatchedRuntime,
+    request: GenerationRequest,
+    registry: RequestRegistry,
+    recorder: MetricsRecorder,
+    record: RequestRecord,
+    completion_id: str,
+    created_at: int,
+    model_id: str,
+) -> StreamingResponse:
+    loop = asyncio.get_running_loop()
+    events: asyncio.Queue = asyncio.Queue()
+
+    def on_text(text: str) -> None:
+        if not record.cancel_event.is_set() and not loop.is_closed():
+            registry.first_token(record.request_id)
+            loop.call_soon_threadsafe(events.put_nowait, text)
+
+    def completed(future: Future) -> None:
+        error = future.exception()
+        result = None if error else future.result()
+        finished = registry.finish(
+            record.request_id,
+            prompt_tokens=result.prompt_tokens if result else None,
+            completion_tokens=result.generated_tokens if result else None,
+            failed=bool(error),
+        )
+        try:
+            recorder.record(finished)
+        finally:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(events.put_nowait, future)
+
+    try:
+        future = runtime.submit(
+            request, lambda: registry.start(record.request_id),
+            cancel_event=record.cancel_event, on_text=on_text,
+        )
+    except QueueFull as error:
+        recorder.record(registry.finish(record.request_id, failed=True))
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    future.add_done_callback(completed)
+
+    async def stream():
+        base = {
+            "id": completion_id,
+            "object": "chat.completion.chunk",
+            "created": created_at,
+            "model": model_id,
+        }
+        while True:
+            try:
+                event = await asyncio.wait_for(events.get(), timeout=1.0)
+            except asyncio.TimeoutError:
+                # Also lets ASGI servers detect a dead socket while queued.
+                yield ": keep-alive\n\n"
+                continue
+            if isinstance(event, str):
+                if not record.cancel_event.is_set():
+                    payload = {**base, "choices": [
+                        {"index": 0, "delta": {"content": event}, "finish_reason": None}
+                    ]}
+                    yield f"data: {json.dumps(payload)}\n\n"
+                continue
+            if event.exception():
+                error = event.exception()
+                message = str(error) if isinstance(error, ValueError) else "Generation failed."
+                yield f"data: {json.dumps({'error': {'message': message}})}\n\n"
+            else:
+                result = event.result()
+                reason = (
+                    "cancelled"
+                    if record.status is RequestStatus.CANCELLED
+                    else result.finish_reason
+                )
+                payload = {
+                    **base,
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": reason}],
+                    "usage": {
+                        "prompt_tokens": result.prompt_tokens,
+                        "completion_tokens": result.generated_tokens,
+                        "total_tokens": result.prompt_tokens + result.generated_tokens,
+                    },
+                }
+                yield f"data: {json.dumps(payload)}\n\n"
+            yield "data: [DONE]\n\n"
+            return
+
+    return BatchedStreamResponse(stream(), registry, record)
 
 
 def _stream_chat_completion(

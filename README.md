@@ -48,9 +48,11 @@ the running server's model and keeps your conversation in the page until you
 start a new chat or reload. You can change temperature, top p, and the output
 token limit, and see request counts and the latest response timing.
 
-The reference backend streams text and supports **Stop**. With `--batch-size 2`
-or higher, the playground switches to full replies and shows output token usage
-when the reply finishes. First-text timing is shown for streamed replies.
+Both the reference and batched backends support streaming and **Stop**. On the
+batched backend, stopping a stream releases that request's pages between model
+steps while the rest of the batch continues. Turn off **Stream response** to
+receive a full reply. First-text timing is shown for streamed replies, and the
+batched stream also reports final token usage.
 
 ### Chat API
 
@@ -110,8 +112,8 @@ The reference server remains the default. Start the batched backend with
 `inferix serve --device mps --batch-size 4 --metrics-path metrics/batched-server.jsonl`.
 It admits requests between decode steps, groups active sequences into a single
 model forward pass, and limits pending requests with `--queue-size` (default 32).
-This backend serves non-streaming chat for text-only Qwen3 and supports up to 4096
-tokens per request, including the prompt and output budget.
+This backend serves streamed or full replies for text-only Qwen3 and supports
+up to 4096 tokens per request, including the prompt and output budget.
 
 Compare with an existing 25-request sequential baseline:
 
@@ -134,6 +136,19 @@ python3 scripts/benchmark_prompts.py --concurrency 4 \
 The comparison reports median client latency, aggregate output throughput,
 generated token totals, and exact text matches. Keep the same device, dtype,
 and checkpoint revision for both runs.
+
+### Compare batched streaming with full replies
+
+Run both commands against the same batched server. The streaming report includes
+time to the first visible text chunk and compares total token usage and output
+text with the full-reply run.
+
+```bash
+python3 scripts/benchmark_prompts.py --count 5 --concurrency 4 \
+  --output metrics/batched-json.jsonl
+python3 scripts/benchmark_prompts.py --count 5 --concurrency 4 --stream \
+  --baseline metrics/batched-json.jsonl --output metrics/batched-sse.jsonl
+```
 
 ### Compare paged KV storage
 
