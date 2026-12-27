@@ -69,6 +69,9 @@ Inspect lifecycle counts with `curl http://127.0.0.1:8000/v1/metrics`.
 
 ## Benchmark baseline
 
+See [RESULTS.md](RESULTS.md) for the M1 benchmark history. Add each new benchmark
+result there in plain language, with the comparison and raw report filename.
+
 Before continuous batching and paged KV memory are added, launch the server with
 `--metrics-path metrics/baseline.jsonl`. It appends one JSON record per finished
 request, including end-to-end latency, time to first streamed chunk, exact token
