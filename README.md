@@ -8,6 +8,7 @@ Stage 2 adds the single-request reference runtime:
 
 - `GET /health` for liveness and readiness checks
 - `GET /v1/models` for the configured model identifier
+- `POST /v1/chat/completions` with OpenAI-compatible text chat and SSE streaming
 - `inferix serve` command-line entry point
 - Typed configuration and structured application metadata
 - Lazy PyTorch/Transformers checkpoint loading and Qwen chat-template decoding
@@ -39,6 +40,31 @@ curl http://127.0.0.1:8000/v1/models
 
 Use `inferix serve --help` to see host, port, model ID, and log-level options.
 
+### Chat API
+
+Start the server with the local Qwen runtime:
+
+```bash
+inferix serve --device mps
+```
+
+Then send a non-streaming request:
+
+```bash
+curl http://127.0.0.1:8000/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"Explain paged KV cache."}],"max_tokens":32}'
+```
+
+Set `"stream": true` in the JSON body to receive Server-Sent Events.
+
+## Benchmark baseline
+
+Before continuous batching and paged KV memory are added, record this reference
+runtime's end-to-end latency, time to first streamed chunk, prompt/output token
+counts, and output tokens per second. Those same measurements will be retained
+for every optimization milestone, allowing an honest before/after comparison.
+
 ### Generate with Qwen3
 
 Install the optional runtime dependencies, then run one prompt locally:
@@ -65,7 +91,7 @@ pytest
 
 1. Service foundation — complete
 2. Qwen3 PyTorch runtime and single-request generation — complete
-3. Streaming OpenAI-compatible API
+3. Streaming OpenAI-compatible API — complete
 4. Request lifecycle, cancellation, and admission control
 5. Continuous batching and paged KV cache
 6. CUDA Graph decode acceleration

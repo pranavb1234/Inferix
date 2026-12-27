@@ -18,6 +18,13 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1", help="Interface to bind.")
     serve.add_argument("--port", default=8000, type=int, help="Port to bind.")
     serve.add_argument("--model-id", default="Qwen/Qwen3-0.6B", help="Model identifier.")
+    serve.add_argument("--device", default="auto", help="PyTorch device: auto, cuda, mps, or cpu.")
+    serve.add_argument(
+        "--dtype",
+        default="auto",
+        choices=("auto", "float16", "bfloat16", "float32"),
+        help="PyTorch model dtype.",
+    )
     serve.add_argument(
         "--log-level",
         default="info",
@@ -58,6 +65,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             port=args.port,
             model_id=args.model_id,
             log_level=args.log_level,
+            device=args.device,
+            dtype=args.dtype,
         )
         uvicorn.run(
             create_app(config),

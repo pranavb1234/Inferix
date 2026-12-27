@@ -7,6 +7,7 @@ milestone will take ownership of batched prefill and decode execution.
 
 from contextlib import nullcontext
 from dataclasses import dataclass
+from threading import Thread
 from typing import Any, Callable, Optional
 
 from inferix.config import ModelConfig
@@ -16,14 +17,21 @@ from inferix.config import ModelConfig
 class GenerationRequest:
     """One text-generation request for the reference runtime."""
 
-    prompt: str
+    prompt: Optional[str] = None
+    messages: Optional[tuple["ChatMessage", ...]] = None
     max_new_tokens: int = 128
     temperature: float = 0.7
     top_p: float = 0.9
 
     def __post_init__(self) -> None:
-        if not self.prompt:
+        has_prompt = self.prompt is not None
+        has_messages = self.messages is not None
+        if has_prompt == has_messages:
+            raise ValueError("provide exactly one of prompt or messages")
+        if self.prompt is not None and not self.prompt:
             raise ValueError("prompt must not be empty")
+        if self.messages is not None and not self.messages:
+            raise ValueError("messages must not be empty")
         if self.max_new_tokens < 1:
             raise ValueError("max_new_tokens must be at least 1")
         if self.temperature < 0:
@@ -40,6 +48,20 @@ class GenerationResult:
     prompt_tokens: int
     generated_tokens: int
     finish_reason: str
+
+
+@dataclass(frozen=True)
+class ChatMessage:
+    """A text-only chat message accepted by Qwen's chat template."""
+
+    role: str
+    content: str
+
+    def __post_init__(self) -> None:
+        if self.role not in {"system", "user", "assistant"}:
+            raise ValueError("role must be system, user, or assistant")
+        if not self.content:
+            raise ValueError("content must not be empty")
 
 
 Loader = Callable[[ModelConfig], tuple[Any, Any, str, Callable[[], Any]]]
@@ -70,36 +92,11 @@ class QwenRuntime:
     def generate(self, request: GenerationRequest) -> GenerationResult:
         """Generate text for one prompt using standard autoregressive decoding."""
         self.load()
-        encoded = self._tokenizer.apply_chat_template(
-            [
-                {
-                    "role": "user",
-                    "content": request.prompt,
-                }
-            ],
-            add_generation_prompt=True,
-            tokenize=True,
-            return_dict=True,
-            return_tensors="pt",
-        )
-        encoded = _move_to_device(encoded, self._device)
+        encoded = self._encode(request)
         prompt_tokens = _sequence_length(encoded["input_ids"])
 
-        generation_options: dict[str, Any] = {
-            "max_new_tokens": request.max_new_tokens,
-            "pad_token_id": _pad_token_id(self._tokenizer),
-        }
-        if request.temperature == 0:
-            generation_options["do_sample"] = False
-        else:
-            generation_options.update(
-                do_sample=True,
-                temperature=request.temperature,
-                top_p=request.top_p,
-            )
-
         with self._inference_context():
-            output_ids = self._model.generate(**encoded, **generation_options)
+            output_ids = self._model.generate(**encoded, **self._generation_options(request))
 
         generated_ids = output_ids[0][prompt_tokens:]
         generated_tokens = _sequence_length(generated_ids)
@@ -111,6 +108,61 @@ class QwenRuntime:
             generated_tokens=generated_tokens,
             finish_reason=finish_reason,
         )
+
+    def stream(self, request: GenerationRequest) -> Any:
+        """Yield decoded response chunks while the model generates in a worker thread."""
+        self.load()
+        try:
+            from transformers import TextIteratorStreamer
+        except ImportError as error:
+            raise RuntimeError("Streaming requires the optional runtime dependencies.") from error
+
+        streamer = TextIteratorStreamer(self._tokenizer, skip_prompt=True, skip_special_tokens=True)
+        options = self._generation_options(request)
+        options["streamer"] = streamer
+        errors: list[BaseException] = []
+
+        def run_generation() -> None:
+            try:
+                with self._inference_context():
+                    self._model.generate(**self._encode(request), **options)
+            except BaseException as error:  # pragma: no cover - backend-dependent failures.
+                errors.append(error)
+
+        thread = Thread(target=run_generation, daemon=True)
+        thread.start()
+        yield from streamer
+        thread.join()
+        if errors:
+            raise errors[0]
+
+    def _encode(self, request: GenerationRequest) -> Any:
+        messages = request.messages
+        if messages is None:
+            messages = (ChatMessage(role="user", content=request.prompt or ""),)
+        encoded = self._tokenizer.apply_chat_template(
+            [{"role": message.role, "content": message.content} for message in messages],
+            add_generation_prompt=True,
+            tokenize=True,
+            return_dict=True,
+            return_tensors="pt",
+        )
+        return _move_to_device(encoded, self._device)
+
+    def _generation_options(self, request: GenerationRequest) -> dict[str, Any]:
+        options: dict[str, Any] = {
+            "max_new_tokens": request.max_new_tokens,
+            "pad_token_id": _pad_token_id(self._tokenizer),
+        }
+        if request.temperature == 0:
+            options["do_sample"] = False
+        else:
+            options.update(
+                do_sample=True,
+                temperature=request.temperature,
+                top_p=request.top_p,
+            )
+        return options
 
 
 def _move_to_device(encoded: Any, device: Optional[str]) -> Any:

@@ -3,7 +3,7 @@ from contextlib import nullcontext
 import pytest
 
 from inferix.config import ModelConfig
-from inferix.runtime import GenerationRequest, QwenRuntime
+from inferix.runtime import ChatMessage, GenerationRequest, QwenRuntime
 
 
 class FakeBatch(dict):
@@ -19,8 +19,11 @@ class FakeBatch(dict):
 class FakeTokenizer:
     pad_token_id = 0
 
+    def __init__(self) -> None:
+        self.messages = []
+
     def apply_chat_template(self, messages: list[object], **kwargs: object) -> FakeBatch:
-        assert messages == [{"role": "user", "content": "hello"}]
+        self.messages = messages
         assert kwargs["add_generation_prompt"] is True
         assert kwargs["tokenize"] is True
         assert kwargs["return_dict"] is True
@@ -78,6 +81,27 @@ def test_runtime_sets_sampling_options() -> None:
     assert model.calls[0]["top_p"] == 0.8
 
 
+def test_runtime_accepts_chat_history() -> None:
+    model = FakeModel()
+    tokenizer = FakeTokenizer()
+    runtime = QwenRuntime(
+        ModelConfig(),
+        loader=lambda _: (tokenizer, model, "cpu", nullcontext),
+    )
+
+    runtime.generate(
+        GenerationRequest(
+            messages=(
+                ChatMessage(role="system", content="Be concise."),
+                ChatMessage(role="user", content="hello"),
+            )
+        )
+    )
+
+    assert model.calls
+    assert tokenizer.messages[0]["role"] == "system"
+
+
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
@@ -85,6 +109,8 @@ def test_runtime_sets_sampling_options() -> None:
         ({"prompt": "hello", "max_new_tokens": 0}, "max_new_tokens"),
         ({"prompt": "hello", "temperature": -1}, "temperature"),
         ({"prompt": "hello", "top_p": 0}, "top_p"),
+        ({}, "exactly one"),
+        ({"prompt": "hello", "messages": ()}, "exactly one"),
     ],
 )
 def test_generation_request_rejects_invalid_options(
