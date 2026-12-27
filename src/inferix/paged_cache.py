@@ -9,6 +9,9 @@ class PagePool:
         self.page_size = page_size
         self.capacity = capacity
         self._pages: list[Any] = []
+        self._allocated = 0
+        self._reserved = 0
+        self._page_bytes = 0
         self._free: list[int] = []
         self._peak_live = 0
         self._lock = Lock()
@@ -18,17 +21,24 @@ class PagePool:
             if self._free:
                 page = self._free.pop()
             else:
-                if len(self._pages) == self.capacity:
+                if self._allocated == self.capacity:
                     raise RuntimeError("KV page pool exhausted")
-                keys = layers[0].keys
-                page = len(self._pages)
-                self._pages.append(
-                    keys.new_empty(
-                        (len(layers), 2, keys.shape[1], self.page_size, keys.shape[-1])
-                    )
-                )
-            self._peak_live = max(self._peak_live, len(self._pages) - len(self._free))
+                page = self._allocated
+                if page == self._reserved:
+                    self._grow(layers)
+                self._allocated += 1
+            self._peak_live = max(self._peak_live, self._allocated - len(self._free))
             return page
+
+    def _grow(self, layers: list) -> None:
+        keys = layers[0].keys
+        page = keys.new_empty((len(layers), 2, keys.shape[1], self.page_size, keys.shape[-1]))
+        self._pages.append(page)
+        self._reserved += 1
+        self._page_bytes = page.numel() * page.element_size()
+
+    def _page(self, page: int) -> Any:
+        return self._pages[page]
 
     def write(self, table: list[int], offset: int, layers: list, row: int, count: int) -> None:
         """Append the last count tokens of a model cache to one sequence."""
@@ -37,7 +47,7 @@ class PagePool:
             page_index, slot = divmod(offset, self.page_size)
             if page_index == len(table):
                 table.append(self._allocate(layers))
-            block = self._pages[table[page_index]]
+            block = self._page(table[page_index])
             length = min(count, self.page_size - slot)
             for index, layer in enumerate(layers):
                 block[index, 0, :, slot : slot + length, :].copy_(
@@ -67,6 +77,10 @@ class PagePool:
                 length -= count
         return packed[:, 0], packed[:, 1]
 
+    def pack_layers(self, tables: list[list[int]], lengths: list[int], layers: int):
+        for layer in range(layers):
+            yield self.pack_layer(tables, lengths, layer)
+
     def release(self, table: list[int]) -> None:
         with self._lock:
             self._free.extend(table)
@@ -74,13 +88,66 @@ class PagePool:
 
     def stats(self) -> dict[str, int]:
         with self._lock:
-            reserved = len(self._pages)
-            page_bytes = self._pages[0].numel() * self._pages[0].element_size() if reserved else 0
             return {
                 "page_size_tokens": self.page_size,
                 "capacity_pages": self.capacity,
-                "reserved_pages": reserved,
-                "live_pages": reserved - len(self._free),
+                "reserved_pages": self._reserved,
+                "live_pages": self._allocated - len(self._free),
                 "peak_live_pages": self._peak_live,
-                "reserved_bytes": reserved * page_bytes,
+                "reserved_bytes": self._reserved * self._page_bytes,
             }
+
+
+class IndexedPagePool(PagePool):
+    """Store pages in a token-major slab and gather all layers together."""
+
+    def __init__(self, page_size: int, capacity: int) -> None:
+        super().__init__(page_size, capacity)
+        self._slab = None
+
+    def _grow(self, layers: list) -> None:
+        keys = layers[0].keys
+        reserved = min(self.capacity, self._reserved + max(4, self._reserved // 4))
+        # Slot zero is an initialized padding token. Page IDs remain stable when
+        # the slab grows, and uninitialized slots are never present in the index.
+        slots = reserved * self.page_size + 1
+        slab = keys.new_empty((len(layers), slots, 2, keys.shape[1], keys.shape[-1]))
+        if self._slab is None:
+            slab[:, 0].zero_()
+        else:
+            slab[:, : self._slab.shape[1]].copy_(self._slab)
+        self._slab = slab
+        self._reserved = reserved
+        self._page_bytes = len(layers) * 2 * keys.shape[1] * keys.shape[-1]
+        self._page_bytes *= self.page_size * keys.element_size()
+
+    def _page(self, page: int) -> Any:
+        start = 1 + page * self.page_size
+        block = self._slab[:, start : start + self.page_size]
+        return block.permute(0, 2, 3, 1, 4)
+
+    def pack_layers(self, tables: list[list[int]], lengths: list[int], layers: int):
+        import torch
+
+        width = max(lengths)
+        indices = []
+        for table, length in zip(tables, lengths):
+            indices.extend([0] * (width - length))
+            for page in table:
+                start = 1 + page * self.page_size
+                count = min(length, self.page_size)
+                indices.extend(range(start, start + count))
+                length -= count
+        index = torch.tensor(indices, dtype=torch.long, device=self._slab.device)
+        batch = len(tables)
+        packed = self._slab.index_select(1, index).unflatten(1, (batch, width))
+        # Match the copy path's [batch, 2, heads, tokens, dim] layout per layer.
+        packed = packed.permute(0, 1, 3, 4, 2, 5).contiguous()
+        for layer in range(layers):
+            yield packed[layer, :, 0], packed[layer, :, 1]
+
+    def stats(self) -> dict[str, int]:
+        stats = super().stats()
+        if stats["reserved_pages"]:
+            stats["reserved_bytes"] += self._page_bytes // self.page_size
+        return stats

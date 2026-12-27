@@ -13,7 +13,6 @@ from transformers import LogitsProcessor
 
 from inferix.batching import MAX_CONTEXT, BatchedRuntime
 from inferix.config import ModelConfig
-from inferix.paged_cache import PagePool
 from inferix.runtime import GenerationRequest, QwenRuntime
 
 PHASES = ("prefill_ms", "decode_ms", "kv_pack_ms", "kv_writeback_ms")
@@ -35,8 +34,10 @@ class TopTwo(LogitsProcessor):
 
 
 class InstrumentedRuntime(BatchedRuntime):
-    def __init__(self, reference, batch_size, queue_size, *, paged):
-        super().__init__(reference.config, batch_size, queue_size, paged=paged)
+    def __init__(self, reference, batch_size, queue_size, *, paged, indexed_gather=False):
+        super().__init__(
+            reference.config, batch_size, queue_size, paged=paged, indexed_gather=indexed_gather
+        )
         self._model = reference._model
         self._tokenizer = reference._tokenizer
         self._device = reference._device
@@ -197,8 +198,12 @@ def parity(reference, args):
         ("dense_single", False, [target]),
         ("dense_mixed", False, requests),
         ("paged_mixed", True, requests),
+        ("indexed_mixed", True, requests),
     ):
-        runtime = InstrumentedRuntime(reference, args.batch_size, len(group), paged=paged)
+        runtime = InstrumentedRuntime(
+            reference, args.batch_size, len(group),
+            paged=paged, indexed_gather=name == "indexed_mixed",
+        )
         try:
             runtime.traced_request = target
             run_batch(runtime, group)
@@ -240,10 +245,16 @@ def verify_baseline(baseline, metadata, args):
 def benchmark(reference, args, baseline):
     import torch
 
+    arms = (("paged", True),) if args.compare_gathers else (("dense", False), ("paged", True))
     runtimes = {
         name: InstrumentedRuntime(reference, args.batch_size, args.requests, paged=paged)
-        for name, paged in (("dense", False), ("paged", True))
+        for name, paged in arms
     }
+    if args.compare_gathers:
+        runtimes["paged_indexed"] = InstrumentedRuntime(
+            reference, args.batch_size, args.requests, paged=True, indexed_gather=True
+        )
+    order = tuple(runtimes)
     generator = torch.Generator().manual_seed(42)
     original_eos = reference._model.generation_config.eos_token_id
     reference._model.generation_config.eos_token_id = None
@@ -268,19 +279,18 @@ def benchmark(reference, args, baseline):
                 run_batch(runtime, requests)
             histories = {name: [] for name in runtimes}
             for repeat in range(args.repeats):
-                order = ("dense", "paged") if repeat % 2 == 0 else ("paged", "dense")
-                for name in order:
+                for name in order[repeat % len(order) :] + order[: repeat % len(order)]:
                     histories[name].append(run_batch(runtimes[name], requests))
             profiles = {name: [] for name in runtimes}
-            pager = runtimes["paged"]
-            page_size, capacity = pager.page_pool.page_size, pager.page_pool.capacity
             for repeat in range(args.repeats):
-                order = ("dense", "paged") if repeat % 2 == 0 else ("paged", "dense")
-                for name in order:
-                    if name == "dense":
-                        # Exclude the other arm's reserved pages from dense memory samples.
-                        pager.page_pool = PagePool(page_size, capacity)
-                    elif not pager.page_pool.stats()["reserved_pages"]:
+                for name in order[repeat % len(order) :] + order[: repeat % len(order)]:
+                    for other, runtime in runtimes.items():
+                        pool = runtime.page_pool
+                        if other != name and pool is not None and pool.stats()["reserved_pages"]:
+                            runtime.page_pool = type(pool)(pool.page_size, pool.capacity)
+                    pager = runtimes[name]
+                    pool = pager.page_pool
+                    if pool is not None and not pool.stats()["reserved_pages"]:
                         run_batch(pager, requests)
                     profiles[name].append(run_batch(runtimes[name], requests, profile=True))
             modes = {}
@@ -294,21 +304,26 @@ def benchmark(reference, args, baseline):
                         phase: median(row[phase] for row in profiles[name]) for phase in PHASES
                     },
                 }
+                if name == "paged_indexed":
+                    modes[name]["gather_implementation"] = "all_layers_index_select"
                 if baseline is not None:
-                    prior = baseline["result"]["sweep"][point]["modes"][name]["median_tokens_s"]
+                    prior_modes = baseline["result"]["sweep"][point]["modes"]
+                    prior_name = name if name in prior_modes else "paged"
+                    prior = prior_modes[prior_name]["median_tokens_s"]
+                    modes[name]["baseline_mode"] = prior_name
                     modes[name]["baseline_tokens_s"] = prior
                     modes[name]["change_vs_baseline_pct"] = (rate / prior - 1) * 100
             sweep.append({"prompt_lengths": lengths, "modes": modes})
-            print(
-                f"Up to {length} prompt tokens: dense {modes['dense']['median_tokens_s']:.2f}, "
-                f"paged {modes['paged']['median_tokens_s']:.2f} output tokens/s",
-                flush=True,
-            )
+            print(f"Up to {length} prompt tokens:", flush=True)
             for name, mode in modes.items():
                 writeback = mode["median_profile_ms"]["kv_writeback_ms"]
+                gather = mode["median_profile_ms"]["kv_pack_ms"]
                 prior = mode.get("change_vs_baseline_pct")
                 delta = f", {prior:+.1f}% vs saved baseline" if prior is not None else ""
-                print(f"  {name}: {writeback:.1f} ms writeback{delta}", flush=True)
+                print(
+                    f"  {name}: {mode['median_tokens_s']:.2f} output tokens/s{delta}, "
+                    f"{gather:.1f} ms gather, {writeback:.1f} ms writeback", flush=True,
+                )
     finally:
         reference._model.generation_config.eos_token_id = original_eos
         for runtime in runtimes.values():
@@ -336,6 +351,7 @@ def main():
     sweep.add_argument("--requests", type=int, default=8)
     sweep.add_argument("--repeats", type=int, default=3)
     sweep.add_argument("--baseline", type=Path, help="Compare with a saved engine sweep JSON.")
+    sweep.add_argument("--compare-gathers", action="store_true", help="Include indexed gather.")
     args = parser.parse_args()
     if not 2 <= args.batch_size <= 8:
         parser.error("--batch-size must be between 2 and 8")

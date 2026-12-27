@@ -8,7 +8,7 @@ from threading import Thread
 from typing import Any
 
 from inferix.cuda_decode import CudaDecode
-from inferix.paged_cache import PagePool
+from inferix.paged_cache import IndexedPagePool, PagePool
 from inferix.runtime import GenerationRequest, GenerationResult, QwenRuntime
 
 MAX_CONTEXT = 4096
@@ -44,12 +44,14 @@ class BatchedRuntime(QwenRuntime):
         queue_size: int,
         *,
         paged: bool = False,
+        indexed_gather: bool = False,
         cuda_graphs: bool = False,
     ) -> None:
         super().__init__(config)
         self.batch_size = batch_size
         capacity = batch_size * (MAX_CONTEXT // PAGE_SIZE)
-        self.page_pool = PagePool(PAGE_SIZE, capacity) if paged else None
+        pool_type = IndexedPagePool if indexed_gather else PagePool
+        self.page_pool = pool_type(PAGE_SIZE, capacity) if paged else None
         self.cuda_decode = CudaDecode(batch_size) if cuda_graphs else None
         self.pending: Queue = Queue(maxsize=queue_size)
         self.worker = Thread(target=self._run, daemon=True, name="inferix-batching")
@@ -136,8 +138,9 @@ class BatchedRuntime(QwenRuntime):
                 cache.update(torch.cat(keys), torch.cat(values), index)
         else:
             tables = [item.pages for item in active]
-            for index in range(self._model.config.num_hidden_layers):
-                keys, values = self.page_pool.pack_layer(tables, lengths, index)
+            num_layers = self._model.config.num_hidden_layers
+            layers = self.page_pool.pack_layers(tables, lengths, num_layers)
+            for index, (keys, values) in enumerate(layers):
                 cache.update(keys, values, index)
         return cache
 

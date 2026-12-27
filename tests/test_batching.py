@@ -8,10 +8,14 @@ from inferix.config import ModelConfig
 from inferix.runtime import GenerationRequest
 
 
-@pytest.mark.parametrize("paged", [False, True])
-def test_mixed_length_cached_decode_matches_independent_qwen_forwards(paged: bool) -> None:
+@pytest.mark.parametrize(
+    ("mode", "device"), [("dense", "cpu"), ("paged", "cpu"), ("indexed", "cpu"), ("indexed", "mps")]
+)
+def test_mixed_length_decode_matches_independent_qwen_forwards(mode: str, device: str) -> None:
     torch = pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers")
+    if device == "mps" and not torch.backends.mps.is_available():
+        pytest.skip("Metal is unavailable")
     config = transformers.Qwen3Config(
         vocab_size=32,
         hidden_size=16,
@@ -23,13 +27,17 @@ def test_mixed_length_cached_decode_matches_independent_qwen_forwards(paged: boo
         eos_token_id=None,
     )
     torch.manual_seed(12)
-    model = transformers.Qwen3ForCausalLM(config).eval()
-    runtime = BatchedRuntime(ModelConfig(device="cpu"), batch_size=2, queue_size=2, paged=paged)
+    model = transformers.Qwen3ForCausalLM(config).to(device).eval()
+    runtime = BatchedRuntime(
+        ModelConfig(device=device), batch_size=2, queue_size=2,
+        paged=mode != "dense", indexed_gather=mode == "indexed",
+    )
     runtime._model = model
-    runtime._device = "cpu"
+    runtime._device = device
 
     def encode(request):
-        return {"input_ids": torch.tensor([[int(word) for word in request.prompt.split()]])}
+        ids = [[int(word) for word in request.prompt.split()]]
+        return {"input_ids": torch.tensor(ids, device=device)}
 
     runtime._encode = encode
     runtime._tokenizer = SimpleNamespace(decode=lambda ids, **_: tuple(ids))
@@ -51,7 +59,7 @@ def test_mixed_length_cached_decode_matches_independent_qwen_forwards(paged: boo
                     do_sample=False,
                 )[0, sequence.prompt_tokens :].tolist()
                 assert sequence.future.result().text == tuple(expected)
-            if paged:
+            if runtime.page_pool is not None:
                 stats = runtime.page_pool.stats()
                 assert stats["live_pages"] == 0
                 assert stats["reserved_pages"] == stats["peak_live_pages"] == 4

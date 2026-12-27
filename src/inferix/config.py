@@ -18,6 +18,7 @@ class ServerConfig:
     batch_size: int = 1
     queue_size: int = 32
     kv_cache: str = "dense"
+    kv_gather: str = "copy"
     cuda_graphs: bool = False
 
 

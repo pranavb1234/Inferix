@@ -58,6 +58,7 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
                 active_config.batch_size,
                 active_config.queue_size,
                 paged=active_config.kv_cache == "paged",
+                indexed_gather=active_config.kv_gather == "indexed",
                 cuda_graphs=active_config.cuda_graphs,
             )
             app.state.runtime = batched

@@ -211,6 +211,21 @@ python3 scripts/engine_benchmark.py --device mps --output metrics/engine-writeba
 Each arm's throughput is compared with its prior median. The prior report has
 no separate writeback timing, so compare writeback between arms in the new report.
 
+To compare the two paged gather implementations in the same process, use the
+writeback report as the baseline:
+
+```bash
+python3 scripts/engine_benchmark.py --device mps --output metrics/engine-gather-bulk-mps.json \
+  sweep --output-tokens 8 --requests 4 --repeats 3 --compare-gathers \
+  --baseline metrics/engine-writeback-mps.json
+```
+
+The indexed arm gathers all layers with one token index and converts the result
+to the same attention layout as the copy path.
+It uses a growing slab, so reserved page bytes can exceed live KV bytes.
+Compare `kv_pack_ms`, `kv_writeback_ms`, and uninstrumented throughput together.
+To try it in the server, add `--kv-gather indexed` alongside `--kv-cache paged`.
+
 For a short smoke test, run `sweep --prompt-lengths 16 --output-tokens 4 --requests 4 --repeats 1`.
 
 ### Generate with Qwen3
