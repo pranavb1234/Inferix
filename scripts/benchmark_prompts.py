@@ -1,0 +1,149 @@
+"""Run a repeatable sequence of text prompts against a running Inferix server."""
+
+import argparse
+import json
+from pathlib import Path
+from statistics import median
+from time import perf_counter
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+PROMPTS = (
+    (16, "What is the capital of Japan? Answer with the city name only."),
+    (24, "What is 17 times 6? Show one line of arithmetic."),
+    (32, "Translate 'The train leaves at noon' into Spanish."),
+    (48, "Explain what an inference engine does in two sentences."),
+    (64, "Give three tips for keeping a small indoor plant healthy."),
+    (96, "Explain why the Moon looks different across a month to a curious child."),
+    (128, "Draft a friendly email asking to move a Friday meeting to Monday."),
+    (16, "Sort these numbers from smallest to largest: 9, -3, 7, 0, 2."),
+    (24, "Which word is the odd one out: robin, sparrow, oak, pigeon? Explain briefly."),
+    (32, "Return a JSON object with two keys: city set to Paris and country set to France."),
+    (48, "Write a Python function that returns the largest of three integers."),
+    (64, "Compare a list and a tuple in Python, and give one use for each."),
+    (96, "Write a short story about a robot that learns to make tea."),
+    (128, "Give a beginner a five-step plan for preparing for a first 5 km run."),
+    (32, "Extract the order number and delivery day: Order A-914 will arrive on Thursday."),
+    (48, "Rewrite this sentence to sound polite: Send me the report now."),
+    (64, "Compare solar and wind power in one short paragraph."),
+    (96, "Explain the difference between a cache hit and a cache miss with an analogy."),
+    (128, "Suggest a one-day itinerary for a rainy day with no car and a small budget."),
+    (24, "Maya has 12 pencils, gives away 5, and buys 3. How many does she have now?"),
+    (
+        48,
+        "Summarize in one sentence: The library will close on Tuesday for repairs. "
+        "The book drop will stay open, and all items due on Tuesday will be extended "
+        "to Thursday. The library reopens Wednesday at its usual time.",
+    ),
+    (
+        64,
+        "A bakery sold 14 loaves Monday, 21 Tuesday, 18 Wednesday, and 9 Thursday. "
+        "Friday was closed. Which open day sold the most, and what was the weekly total?",
+    ),
+    (
+        96,
+        "A team can ship on Friday if review ends Wednesday and tests pass Thursday. "
+        "Review ended on time, but tests failed. The next test slot is Monday, and "
+        "releases happen on weekdays. Draft a short update about the delay.",
+    ),
+    (
+        128,
+        "A cafe has two staff on weekday mornings and gets a line from 8 to 9. "
+        "Most orders are coffee, but breakfast sandwiches take longer. The owner "
+        "cannot hire anyone or buy equipment this month. Suggest three changes the "
+        "cafe could test, and explain how to measure whether each one helps.",
+    ),
+    (
+        192,
+        "A small inference service sees short chat requests mixed with long "
+        "document summaries. During lunch, latency rises and some users close "
+        "their browser before any text appears. The service runs on one machine. "
+        "Propose an experiment to determine whether the problem is queue wait, "
+        "prompt processing, or token generation. Name the metrics you would collect "
+        "and explain what pattern would point to each cause.",
+    ),
+)
+
+
+def send_prompt(url: str, prompt: str, max_tokens: int, timeout: float) -> dict:
+    payload = {
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": max_tokens,
+        "temperature": 0,
+        "stream": False,
+    }
+    request = Request(
+        url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"}
+    )
+    start = perf_counter()
+    with urlopen(request, timeout=timeout) as response:
+        raw_body = response.read()
+        latency_ms = (perf_counter() - start) * 1000
+        request_id = response.headers.get("X-Request-ID")
+    body = json.loads(raw_body)
+    choice = body["choices"][0]
+    return {
+        "request_id": request_id,
+        "model": body["model"],
+        "prompt": prompt,
+        "max_tokens": max_tokens,
+        "temperature": payload["temperature"],
+        "client_latency_ms": round(latency_ms, 3),
+        "usage": body["usage"],
+        "finish_reason": choice["finish_reason"],
+        "text": choice["message"]["content"],
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base-url", default="http://127.0.0.1:8000")
+    parser.add_argument(
+        "--count", type=int, default=len(PROMPTS), help=f"Number of prompts (1–{len(PROMPTS)})."
+    )
+    parser.add_argument("--timeout", type=float, default=180, help="Socket timeout in seconds.")
+    parser.add_argument("--output", type=Path, default=Path("metrics/prompt-baseline.jsonl"))
+    args = parser.parse_args()
+    if not 1 <= args.count <= len(PROMPTS):
+        parser.error(f"--count must be between 1 and {len(PROMPTS)}")
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
+    url = args.base_url.rstrip("/") + "/v1/chat/completions"
+    rows = []
+    try:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        with args.output.open("x", encoding="utf-8") as output:
+            print("Warming up the model (excluded from the client report)...", flush=True)
+            send_prompt(url, "Reply with the word ready.", 8, args.timeout)
+            for index, (max_tokens, prompt) in enumerate(PROMPTS[: args.count], start=1):
+                row = send_prompt(url, prompt, max_tokens, args.timeout)
+                row["case"] = index
+                output.write(json.dumps(row) + "\n")
+                output.flush()
+                rows.append(row)
+                usage = row["usage"]
+                print(
+                    f"{index}/{args.count}: {usage['prompt_tokens']} input, "
+                    f"{usage['completion_tokens']}/{max_tokens} output tokens, "
+                    f"{row['client_latency_ms']:.0f} ms ({row['finish_reason']})",
+                    flush=True,
+                )
+    except FileExistsError:
+        parser.exit(1, f"{args.output} already exists. Choose another --output path.\n")
+    except HTTPError as error:
+        detail = error.read().decode(errors="replace")
+        parser.exit(
+            1, f"Request failed after {len(rows)} measured cases: HTTP {error.code}: {detail}\n"
+        )
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+        parser.exit(1, f"Benchmark stopped after {len(rows)} measured cases: {error}\n")
+    duration_ms = sum(row["client_latency_ms"] for row in rows)
+    output_tokens = sum(row["usage"]["completion_tokens"] for row in rows)
+    print(f"Median client latency: {median(row['client_latency_ms'] for row in rows):.1f} ms")
+    if duration_ms > 0:
+        print(f"Sequential throughput: {output_tokens / (duration_ms / 1000):.2f} output tokens/s")
+    print(f"Saved {len(rows)} measured requests to {args.output}")
+
+
+if __name__ == "__main__":
+    main()

@@ -76,6 +76,19 @@ counts and output tokens/sec for non-streaming requests. The same schema will be
 retained for every optimization milestone, allowing an honest before/after
 comparison.
 
+With the server running, use a second terminal to run the repeatable workload:
+
+```bash
+python3 scripts/benchmark_prompts.py --output metrics/prompt-baseline.jsonl
+```
+
+The script sends one warm-up request followed by 25 prompts of varying input
+lengths and output limits (16–192 tokens). Use `--count 5` for a quick check.
+The client report saves each answer, actual token usage, and measured latency.
+It also includes the request ID, which matches the server's JSONL records.
+The server records the warm-up too. Use a new output filename for each run
+and keep the model, device, and prompt count the same when comparing versions.
+
 ### Generate with Qwen3
 
 Install the optional runtime dependencies, then run one prompt locally:
