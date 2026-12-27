@@ -213,6 +213,25 @@ between chunks released that request's pages.
 Reports: `chunked-prefill-off-{1,2,3}-mps.jsonl` and
 `chunked-prefill-on-{1,2,3}-mps.jsonl`.
 
+## v1 release smoke test
+
+Built and installed the `1.0.0` wheel in a temporary directory. The packaged
+server on the M1 served the playground assets and generated real Qwen replies
+using the recommended native, FP16, four-slot, paged-copy configuration.
+Two streams overlapped. Stopping one let the other finish, and live KV pages
+returned to zero.
+
+The five-prompt streaming demo generated 184 tokens at **16.54 tok/s**.
+Median time to first visible text was **0.44 s**, and median time to finish
+was **6.06 s**. This is a single release smoke run. All five answers matched
+two earlier native runs, and four matched the third run, which had already
+shown a different answer for the fifth prompt.
+
+With Metal enabled, **42 tests passed**. The CUDA Graph replay test skipped
+because this machine has no NVIDIA GPU.
+
+Report: `v1-m1-demo.jsonl`.
+
 ## How to record the next result
 
 Update this file with each benchmark milestone. Say what changed, which

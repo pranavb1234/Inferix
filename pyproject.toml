@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "inferix"
-version = "0.1.0"
+version = "1.0.0"
 description = "A small, vLLM-inspired inference server for Qwen models."
 readme = "README.md"
 requires-python = ">=3.9"

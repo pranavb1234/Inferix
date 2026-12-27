@@ -1,68 +1,67 @@
 # Inferix
 
-Inferix is a compact, vLLM-inspired inference engine for serving Qwen models. Its active development target is the text-only `Qwen/Qwen3-0.6B` checkpoint, which fits local development machines while we build a correct PyTorch runtime, continuous batching, paged KV memory, CUDA Graphs, and speculative decoding.
-
-## Current milestone
-
-Stage 2 adds the single-request reference runtime:
-
-- `GET /health` for liveness and readiness checks
-- `GET /v1/models` for the configured model identifier
-- `POST /v1/chat/completions` with OpenAI-compatible text chat and SSE streaming
-- Browser playground at `/` with chat, generation settings, and server metrics
-- `inferix serve` command-line entry point
-- Typed configuration and structured application metadata
-- Lazy PyTorch/Transformers checkpoint loading and Qwen chat-template decoding
-- Greedy and temperature/top-p sampling through `inferix generate`
-
-The reference runtime is intentionally single-request. It establishes correctness
-before Inferix takes over prefill/decode batching and KV-cache ownership.
+Inferix is a compact, vLLM-inspired inference engine for the text-only
+`Qwen/Qwen3-0.6B` checkpoint. Version 1 includes a native PyTorch forward pass,
+continuous batching, paged KV storage, an OpenAI-style chat endpoint, and a
+browser playground with streaming and cancellation. The Transformers runtime
+remains available as a reference.
 
 ## Requirements
 
 - Python 3.9 or later
 
-## Quick start
+## Start v1 on an Apple M1
 
 ```bash
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
-inferix serve
+python -m pip install -e ".[runtime]"
+inferix serve --device mps --dtype float16 --model-impl native \
+  --batch-size 4 --kv-cache paged --kv-gather copy
 ```
 
-The server listens on `http://127.0.0.1:8000` by default.
+Open [the playground](http://127.0.0.1:8000/). The first generation loads the
+checkpoint and downloads it if it is missing from the model cache. You can
+start with a short prompt to warm up the model before the demo.
+
+This setup uses the native model, batches up to four requests, and uses copy
+gather for paged KV. Prefix caching, chunked prefill, and speculative decoding
+are optional and can be tested separately using the recipes below. CUDA Graph
+replay is experimental and requires an NVIDIA GPU for verification.
 
 ```bash
 curl http://127.0.0.1:8000/health
-curl http://127.0.0.1:8000/v1/models
 ```
 
-Use `inferix serve --help` to see host, port, model ID, and log-level options.
+The health endpoint checks that the HTTP server is responding. The first
+generation is the check that the model can load and run.
 
-### Browser playground
+### Browser demo
 
-After starting Inferix, open [the playground](http://127.0.0.1:8000/). It uses
-the running server's model and keeps your conversation in the page until you
-start a new chat or reload. You can change temperature, top p, and the output
-token limit, and see request counts and the latest response timing.
+1. **Stream a reply.** At [the playground](http://127.0.0.1:8000/), confirm that
+   the server is **Connected**, the engine says **Native batched decode**, and
+   **Stream response** is checked. Set temperature to `0`, max output tokens
+   to `64`, and ask “Explain paged KV caching in one sentence.” Watch the text
+   appear and check **Last response** for timing and token usage.
+2. **Stop one request while another continues.** Open a second playground tab.
+   In the first tab, set max output tokens to `256` and ask “Count from 1 to
+   300, one number per line.” While that reply is streaming, send another prompt
+   in the second tab. Once both are active, press **Stop** in the first tab.
+   Its partial reply should be marked **Stopped** and the second reply should
+   continue.
+3. **Check cleanup.** When both requests have settled, open
+   [the metrics endpoint](http://127.0.0.1:8000/v1/metrics). With the recommended
+   flags, `requests.running` and `kv_cache.live_pages` should return to zero.
+   A stopped stream increments `requests.cancelled`.
 
-Both the reference and batched backends support streaming and **Stop**. On the
-batched backend, stopping a stream releases that request's pages between model
-steps while the rest of the batch continues. Turn off **Stream response** to
-receive a full reply. First-text timing is shown for streamed replies, and the
-batched stream also reports final token usage.
+Turn off **Stream response** for a full reply. Use **New chat** to clear the
+conversation in that tab. Use `inferix serve --help` for the other launch flags.
 
 ### Chat API
 
-Start the server with the local Qwen runtime:
+Start the server using the recommended M1 command above. Then send a
+non-streaming request:
 
-```bash
-inferix serve --device mps --metrics-path metrics/baseline.jsonl
-```
-
-Then send a non-streaming request:
 
 ```bash
 curl http://127.0.0.1:8000/v1/chat/completions \
@@ -86,12 +85,8 @@ Inspect lifecycle counts with `curl http://127.0.0.1:8000/v1/metrics`.
 See [RESULTS.md](RESULTS.md) for the M1 benchmark history. Add each new benchmark
 result there in plain language, with the comparison and raw report filename.
 
-Before continuous batching and paged KV memory are added, launch the server with
-`--metrics-path metrics/baseline.jsonl`. It appends one JSON record per finished
-request, including end-to-end latency, time to first streamed chunk, exact token
-counts and output tokens/sec for non-streaming requests. The same schema will be
-retained for every optimization milestone, allowing an honest before/after
-comparison.
+Add `--metrics-path metrics/baseline.jsonl` to the server command to record JSON
+lines with request latency, outcomes, and token usage when available.
 
 With the server running, use a second terminal to run the repeatable workload:
 
@@ -386,20 +381,12 @@ python3 scripts/benchmark_prompts.py --count 5 --concurrency 4 --stream \
 ## Development
 
 ```bash
+python -m pip install -e ".[runtime,dev]"
 ruff check .
 pytest
 ```
 
-## Roadmap
-
-1. Service foundation — complete
-2. Qwen3 PyTorch runtime and single-request generation — complete
-3. Streaming OpenAI-compatible API — complete
-4. Request lifecycle, cancellation, and baseline metrics — in progress
-5. Continuous batching and paged KV storage (opt-in)
-6. CUDA Graph decode (experimental, CUDA verification pending)
-7. Greedy prompt-lookup speculative decoding (opt-in)
-8. Browser playground and benchmarks available; release tooling pending
-9. Prefix caching for the native paged backend (opt-in)
-10. Chunked prefill for the native paged backend (opt-in)
+The Metal-specific tests require MPS access. The CUDA Graph replay test requires
+an NVIDIA GPU. See [RESULTS.md](RESULTS.md) for the hardware checks and known
+performance tradeoffs.
 
