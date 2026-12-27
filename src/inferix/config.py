@@ -17,6 +17,7 @@ class ServerConfig:
     metrics_path: Optional[str] = None
     batch_size: int = 1
     queue_size: int = 32
+    kv_cache: str = "dense"
 
 
 @dataclass(frozen=True)

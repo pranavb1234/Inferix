@@ -49,7 +49,10 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
     async def lifespan(app: FastAPI):
         if runtime is None and active_config.batch_size > 1:
             batched = BatchedRuntime(
-                model_config, active_config.batch_size, active_config.queue_size
+                model_config,
+                active_config.batch_size,
+                active_config.queue_size,
+                paged=active_config.kv_cache == "paged",
             )
             app.state.runtime = batched
             try:
@@ -175,7 +178,11 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
 
     @app.get("/v1/metrics", tags=["system"])
     async def request_metrics() -> dict[str, dict[str, int]]:
-        return {"requests": app.state.requests.summary()}
+        metrics = {"requests": app.state.requests.summary()}
+        backend = app.state.runtime
+        if isinstance(backend, BatchedRuntime) and backend.page_pool is not None:
+            metrics["kv_cache"] = backend.page_pool.stats()
+        return metrics
 
     return app
 

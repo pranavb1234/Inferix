@@ -7,7 +7,11 @@ from queue import Empty, Full, Queue
 from threading import Thread
 from typing import Any
 
+from inferix.paged_cache import PagePool
 from inferix.runtime import GenerationRequest, GenerationResult, QwenRuntime
+
+MAX_CONTEXT = 4096
+PAGE_SIZE = 16
 
 
 class QueueFull(RuntimeError):
@@ -22,6 +26,7 @@ class Sequence:
     prompt_tokens: int = 0
     tokens: list[int] = field(default_factory=list)
     cache: Any = None
+    pages: list[int] = field(default_factory=list)
 
     @property
     def cached_tokens(self) -> int:
@@ -31,9 +36,11 @@ class Sequence:
 class BatchedRuntime(QwenRuntime):
     """One model worker admits requests between successive batched decode steps."""
 
-    def __init__(self, config, batch_size: int, queue_size: int) -> None:
+    def __init__(self, config, batch_size: int, queue_size: int, *, paged: bool = False) -> None:
         super().__init__(config)
         self.batch_size = batch_size
+        capacity = batch_size * (MAX_CONTEXT // PAGE_SIZE)
+        self.page_pool = PagePool(PAGE_SIZE, capacity) if paged else None
         self.pending: Queue = Queue(maxsize=queue_size)
         self.worker = Thread(target=self._run, daemon=True, name="inferix-batching")
         self.worker.start()
@@ -60,6 +67,7 @@ class BatchedRuntime(QwenRuntime):
                     sequence = False
                 if sequence is None:
                     for item in active:
+                        self._release(item)
                         item.future.set_exception(RuntimeError("Inference worker is shutting down"))
                     return
                 if sequence and sequence.future.set_running_or_notify_cancel():
@@ -70,6 +78,7 @@ class BatchedRuntime(QwenRuntime):
                             if self._prefill(sequence):
                                 active.append(sequence)
                     except Exception as error:
+                        self._release(sequence)
                         sequence.future.set_exception(error)
             if active:
                 try:
@@ -77,6 +86,7 @@ class BatchedRuntime(QwenRuntime):
                         active = self._decode(active)
                 except Exception as error:
                     for item in active:
+                        self._release(item)
                         if not item.future.done():
                             item.future.set_exception(error)
                     active = []
@@ -84,11 +94,18 @@ class BatchedRuntime(QwenRuntime):
     def _prefill(self, sequence: Sequence) -> bool:
         encoded = self._encode(sequence.request)
         sequence.prompt_tokens = int(encoded["input_ids"].shape[-1])
-        if sequence.prompt_tokens + sequence.request.max_new_tokens > 4096:
+        if sequence.prompt_tokens + sequence.request.max_new_tokens > MAX_CONTEXT:
             raise ValueError("Batched requests allow up to 4096 prompt and output tokens combined")
         output = self._model(**encoded, use_cache=True, logits_to_keep=1)
-        sequence.cache = output.past_key_values
-        return self._append(sequence, output.logits[0, -1])
+        if not self._append(sequence, output.logits[0, -1]):
+            return False
+        if self.page_pool is None:
+            sequence.cache = output.past_key_values
+        else:
+            self.page_pool.write(
+                sequence.pages, 0, output.past_key_values.layers, 0, sequence.prompt_tokens
+            )
+        return True
 
     def _decode(self, active: list[Sequence]) -> list[Sequence]:
         import torch
@@ -98,16 +115,23 @@ class BatchedRuntime(QwenRuntime):
         cache = DynamicCache()
         # Left padding aligns the newest cached token in every row. Mask it out
         # and set each row's RoPE position to its true sequence length.
-        for index in range(len(active[0].cache.layers)):
-            keys, values = [], []
-            for item in active:
-                layer = item.cache.layers[index]
-                padding = (0, 0, max_length - item.cached_tokens, 0)
-                keys.append(torch.nn.functional.pad(layer.keys, padding))
-                values.append(torch.nn.functional.pad(layer.values, padding))
-            cache.update(torch.cat(keys), torch.cat(values), index)
+        lengths = [item.cached_tokens for item in active]
+        if self.page_pool is None:
+            for index in range(len(active[0].cache.layers)):
+                keys, values = [], []
+                for item in active:
+                    layer = item.cache.layers[index]
+                    padding = (0, 0, max_length - item.cached_tokens, 0)
+                    keys.append(torch.nn.functional.pad(layer.keys, padding))
+                    values.append(torch.nn.functional.pad(layer.values, padding))
+                cache.update(torch.cat(keys), torch.cat(values), index)
+        else:
+            tables = [item.pages for item in active]
+            for index in range(self._model.config.num_hidden_layers):
+                keys, values = self.page_pool.pack_layer(tables, lengths, index)
+                cache.update(keys, values, index)
 
-        positions = torch.tensor([[item.cached_tokens] for item in active], device=self._device)
+        positions = torch.tensor(lengths, device=self._device).unsqueeze(1)
         columns = torch.arange(max_length + 1, device=self._device)
         output = self._model(
             input_ids=torch.tensor([[item.tokens[-1]] for item in active], device=self._device),
@@ -119,15 +143,25 @@ class BatchedRuntime(QwenRuntime):
         )
         remaining = []
         for row, item in enumerate(active):
-            padding = max_length - item.cached_tokens
-            if self._append(item, output.logits[row, -1]):
+            if not self._append(item, output.logits[row, -1]):
+                continue
+            layers = output.past_key_values.layers
+            if self.page_pool is None:
+                padding = max_length - lengths[row]
                 item.cache = DynamicCache()
-                for index, layer in enumerate(output.past_key_values.layers):
+                for index, layer in enumerate(layers):
                     keys = layer.keys[row : row + 1, :, padding:, :].clone()
                     values = layer.values[row : row + 1, :, padding:, :].clone()
                     item.cache.update(keys, values, index)
-                remaining.append(item)
+            else:
+                self.page_pool.write(item.pages, lengths[row], layers, row, 1)
+            remaining.append(item)
         return remaining
+
+    def _release(self, sequence: Sequence) -> None:
+        if self.page_pool is not None:
+            self.page_pool.release(sequence.pages)
+        sequence.cache = None
 
     def _append(self, sequence: Sequence, logits: Any) -> bool:
         import torch
@@ -149,6 +183,7 @@ class BatchedRuntime(QwenRuntime):
         stopped = token in eos if isinstance(eos, (list, tuple)) else token == eos
         if not stopped and len(sequence.tokens) < request.max_new_tokens:
             return True
+        self._release(sequence)
         sequence.future.set_result(
             GenerationResult(
                 self._tokenizer.decode(sequence.tokens, skip_special_tokens=True),

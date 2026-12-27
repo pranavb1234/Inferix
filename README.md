@@ -96,9 +96,7 @@ The reference server remains the default. Start the batched backend with
 It admits requests between decode steps, groups active sequences into a single
 model forward pass, and limits pending requests with `--queue-size` (default 32).
 This backend serves non-streaming chat for text-only Qwen3 and supports up to 4096
-tokens per request, including the prompt and output budget. It currently packs
-per-request KV caches into dense tensors per step. Paged KV memory is the next
-cache milestone.
+tokens per request, including the prompt and output budget.
 
 Compare with an existing 25-request sequential baseline:
 
@@ -121,6 +119,32 @@ python3 scripts/benchmark_prompts.py --concurrency 4 \
 The comparison reports median client latency, aggregate output throughput,
 generated token totals, and exact text matches. Keep the same device, dtype,
 and checkpoint revision for both runs.
+
+### Compare paged KV storage
+
+Start the server with the same settings you used for the dense batching run,
+plus `--kv-cache paged`:
+
+```bash
+inferix serve --device mps --batch-size 4 --kv-cache paged
+```
+
+Use your dense batching report as the baseline to isolate the cache change:
+
+```bash
+python3 scripts/benchmark_prompts.py --concurrency 4 \
+  --baseline metrics/batched-c4.jsonl --output metrics/paged-c4.jsonl
+curl http://127.0.0.1:8000/v1/metrics
+```
+
+Match the prompt count, concurrency, device, and dtype from the dense run.
+The pool allocates 16-token pages lazily, appends new tokens to existing pages,
+and recycles pages when a request ends. `kv_cache` reports live, reserved, and
+peak live pages and the bytes reserved by the pool. Expect live pages to return
+to zero once the workload finishes. Reserved pages stay available for reuse;
+the byte count covers the pool and excludes model weights and scratch tensors.
+Decode still gathers pages into dense tensors for PyTorch attention. The
+benchmark measures the cost of paging and gathering with this implementation.
 
 ### Generate with Qwen3
 
@@ -150,7 +174,7 @@ pytest
 2. Qwen3 PyTorch runtime and single-request generation — complete
 3. Streaming OpenAI-compatible API — complete
 4. Request lifecycle, cancellation, and baseline metrics — in progress
-5. Continuous batching (opt-in) and paged KV cache (pending)
+5. Continuous batching and paged KV storage (opt-in)
 6. CUDA Graph decode acceleration
 7. Speculative decoding and advanced optimizations
 8. Browser playground, benchmarks, and release tooling
