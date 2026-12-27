@@ -1,8 +1,10 @@
 """HTTP application factory for Inferix."""
 
+import asyncio
 import json
 import time
 import uuid
+from contextlib import asynccontextmanager
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, Response
@@ -11,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from inferix import __version__
+from inferix.batching import BatchedRuntime, QueueFull
 from inferix.config import ModelConfig, ServerConfig
 from inferix.lifecycle import RequestRegistry
 from inferix.metrics import MetricsRecorder
@@ -38,17 +41,29 @@ class ChatCompletionInput(BaseModel):
 def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = None) -> FastAPI:
     """Create an Inferix API application with immutable runtime configuration."""
     active_config = config or ServerConfig()
-    app = FastAPI(title="Inferix", version=__version__)
+    model_config = ModelConfig(
+        model_id=active_config.model_id, device=active_config.device, dtype=active_config.dtype
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if runtime is None and active_config.batch_size > 1:
+            batched = BatchedRuntime(
+                model_config, active_config.batch_size, active_config.queue_size
+            )
+            app.state.runtime = batched
+            try:
+                yield
+            finally:
+                await run_in_threadpool(batched.close)
+        else:
+            yield
+
+    app = FastAPI(title="Inferix", version=__version__, lifespan=lifespan)
     app.state.config = active_config
     app.state.requests = RequestRegistry()
     app.state.metrics = MetricsRecorder(active_config.metrics_path)
-    app.state.runtime = runtime or QwenRuntime(
-        ModelConfig(
-            model_id=active_config.model_id,
-            device=active_config.device,
-            dtype=active_config.dtype,
-        )
-    )
+    app.state.runtime = runtime if runtime is not None else QwenRuntime(model_config)
 
     @app.get("/health", tags=["system"])
     async def health() -> dict[str, str]:
@@ -69,6 +84,11 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
 
     @app.post("/v1/chat/completions", tags=["chat"])
     async def create_chat_completion(request: ChatCompletionInput, response: Response) -> Any:
+        backend = app.state.runtime
+        if request.stream and isinstance(backend, BatchedRuntime):
+            raise HTTPException(
+                status_code=400, detail="Batched chat currently requires stream=false"
+            )
         if request.model is not None and request.model != active_config.model_id:
             raise HTTPException(status_code=404, detail=f"Model not loaded: {request.model}")
         try:
@@ -104,12 +124,22 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
                 headers={"X-Request-ID": record.request_id},
             )
 
-        app.state.requests.start(record.request_id)
         try:
-            result = await run_in_threadpool(app.state.runtime.generate, generation_request)
-        except Exception:
+            if isinstance(backend, BatchedRuntime):
+                future = backend.submit(
+                    generation_request, lambda: app.state.requests.start(record.request_id)
+                )
+                result = await asyncio.wrap_future(future)
+            else:
+                app.state.requests.start(record.request_id)
+                result = await run_in_threadpool(backend.generate, generation_request)
+        except (Exception, asyncio.CancelledError) as error:
             completed = app.state.requests.finish(record.request_id, failed=True)
             app.state.metrics.record(completed)
+            if isinstance(error, QueueFull):
+                raise HTTPException(status_code=503, detail=str(error)) from error
+            if isinstance(error, ValueError):
+                raise HTTPException(status_code=422, detail=str(error)) from error
             raise
         completed = app.state.requests.finish(
             record.request_id,

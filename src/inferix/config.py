@@ -15,6 +15,8 @@ class ServerConfig:
     device: str = "auto"
     dtype: str = "auto"
     metrics_path: Optional[str] = None
+    batch_size: int = 1
+    queue_size: int = 32
 
 
 @dataclass(frozen=True)

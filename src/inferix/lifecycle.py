@@ -40,8 +40,10 @@ class RequestRecord:
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
         }
-        if self.started_at is not None and self.finished_at is not None:
+        if self.finished_at is not None:
             data["end_to_end_ms"] = round((self.finished_at - self.created_at) * 1000, 3)
+        if self.started_at is not None and self.finished_at is not None:
+            data["queue_ms"] = round((self.started_at - self.created_at) * 1000, 3)
             data["generation_ms"] = round((self.finished_at - self.started_at) * 1000, 3)
         if self.first_token_at is not None:
             data["time_to_first_text_chunk_ms"] = round(

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import median
 from time import perf_counter
@@ -103,31 +104,55 @@ def main() -> None:
     )
     parser.add_argument("--timeout", type=float, default=180, help="Socket timeout in seconds.")
     parser.add_argument("--output", type=Path, default=Path("metrics/prompt-baseline.jsonl"))
+    parser.add_argument("--concurrency", type=int, default=1, help="Maximum requests in flight.")
+    parser.add_argument("--baseline", type=Path, help="Compare with a previous client report.")
     args = parser.parse_args()
     if not 1 <= args.count <= len(PROMPTS):
         parser.error(f"--count must be between 1 and {len(PROMPTS)}")
-    if args.timeout <= 0:
-        parser.error("--timeout must be positive")
+    if args.timeout <= 0 or args.concurrency < 1:
+        parser.error("--timeout and --concurrency must be positive")
     url = args.base_url.rstrip("/") + "/v1/chat/completions"
     rows = []
     try:
+        baseline = []
+        if args.baseline:
+            baseline = [
+                json.loads(line) for line in args.baseline.read_text().splitlines() if line.strip()
+            ]
+            workload = [(row["max_tokens"], row["prompt"]) for row in baseline]
+            if workload != list(PROMPTS[: args.count]) or any(
+                row.get("concurrency", 1) != args.concurrency or row["temperature"] != 0
+                for row in baseline
+            ):
+                parser.error("Baseline must have the same prompts, count, sampling and concurrency")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("x", encoding="utf-8") as output:
             print("Warming up the model (excluded from the client report)...", flush=True)
-            send_prompt(url, "Reply with the word ready.", 8, args.timeout)
-            for index, (max_tokens, prompt) in enumerate(PROMPTS[: args.count], start=1):
+            warmup = send_prompt(url, "Reply with the word ready.", 8, args.timeout)
+            if any(row["model"] != warmup["model"] for row in baseline):
+                parser.error("Baseline used a different model")
+            start = perf_counter()
+
+            def measure(case):
+                max_tokens, prompt = case
                 row = send_prompt(url, prompt, max_tokens, args.timeout)
-                row["case"] = index
-                output.write(json.dumps(row) + "\n")
-                output.flush()
-                rows.append(row)
-                usage = row["usage"]
-                print(
-                    f"{index}/{args.count}: {usage['prompt_tokens']} input, "
-                    f"{usage['completion_tokens']}/{max_tokens} output tokens, "
-                    f"{row['client_latency_ms']:.0f} ms ({row['finish_reason']})",
-                    flush=True,
-                )
+                row["elapsed_ms"] = (perf_counter() - start) * 1000
+                row["concurrency"] = args.concurrency
+                return row
+
+            with ThreadPoolExecutor(max_workers=args.concurrency) as workers:
+                for index, row in enumerate(workers.map(measure, PROMPTS[: args.count]), start=1):
+                    row["case"] = index
+                    output.write(json.dumps(row) + "\n")
+                    output.flush()
+                    rows.append(row)
+                    usage = row["usage"]
+                    print(
+                        f"{index}/{args.count}: {usage['prompt_tokens']} input, "
+                        f"{usage['completion_tokens']}/{row['max_tokens']} output tokens, "
+                        f"{row['client_latency_ms']:.0f} ms ({row['finish_reason']})",
+                        flush=True,
+                    )
     except FileExistsError:
         parser.exit(1, f"{args.output} already exists. Choose another --output path.\n")
     except HTTPError as error:
@@ -137,11 +162,22 @@ def main() -> None:
         )
     except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
         parser.exit(1, f"Benchmark stopped after {len(rows)} measured cases: {error}\n")
-    duration_ms = sum(row["client_latency_ms"] for row in rows)
-    output_tokens = sum(row["usage"]["completion_tokens"] for row in rows)
-    print(f"Median client latency: {median(row['client_latency_ms'] for row in rows):.1f} ms")
-    if duration_ms > 0:
-        print(f"Sequential throughput: {output_tokens / (duration_ms / 1000):.2f} output tokens/s")
+    def summarize(report):
+        latency = median(row["client_latency_ms"] for row in report)
+        duration = (
+            max(row["elapsed_ms"] for row in report)
+            if "elapsed_ms" in report[0]
+            else sum(row["client_latency_ms"] for row in report)
+        )
+        tokens = sum(row["usage"]["completion_tokens"] for row in report)
+        rate = tokens * 1000 / duration
+        return f"median {latency:.1f} ms, {rate:.2f} output tokens/s ({tokens} tokens)"
+
+    if baseline:
+        print(f"Baseline: {summarize(baseline)}")
+        exact = sum(old["text"] == new["text"] for old, new in zip(baseline, rows))
+        print(f"Exact text matches: {exact}/{len(rows)}")
+    print(f"Current:  {summarize(rows)}")
     print(f"Saved {len(rows)} measured requests to {args.output}")
 
 

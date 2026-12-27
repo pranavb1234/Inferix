@@ -89,6 +89,39 @@ It also includes the request ID, which matches the server's JSONL records.
 The server records the warm-up too. Use a new output filename for each run
 and keep the model, device, and prompt count the same when comparing versions.
 
+### Compare continuous batching
+
+The reference server remains the default. Start the batched backend with
+`inferix serve --device mps --batch-size 4 --metrics-path metrics/batched-server.jsonl`.
+It admits requests between decode steps, groups active sequences into a single
+model forward pass, and limits pending requests with `--queue-size` (default 32).
+This backend serves non-streaming chat for text-only Qwen3 and supports up to 4096
+tokens per request, including the prompt and output budget. It currently packs
+per-request KV caches into dense tensors per step. Paged KV memory is the next
+cache milestone.
+
+Compare with an existing 25-request sequential baseline:
+
+```bash
+python3 scripts/benchmark_prompts.py \
+  --baseline metrics/prompt-baseline.jsonl --output metrics/prompt-batched.jsonl
+```
+
+To measure batches, collect a fresh reference run with the default server
+and then repeat against the batched server. Use the same concurrency for both:
+
+```bash
+# With the reference server running
+python3 scripts/benchmark_prompts.py --concurrency 4 --output metrics/reference-c4.jsonl
+# After restarting with --batch-size 4
+python3 scripts/benchmark_prompts.py --concurrency 4 \
+  --baseline metrics/reference-c4.jsonl --output metrics/batched-c4.jsonl
+```
+
+The comparison reports median client latency, aggregate output throughput,
+generated token totals, and exact text matches. Keep the same device, dtype,
+and checkpoint revision for both runs.
+
 ### Generate with Qwen3
 
 Install the optional runtime dependencies, then run one prompt locally:
@@ -117,7 +150,7 @@ pytest
 2. Qwen3 PyTorch runtime and single-request generation — complete
 3. Streaming OpenAI-compatible API — complete
 4. Request lifecycle, cancellation, and baseline metrics — in progress
-5. Continuous batching and paged KV cache
+5. Continuous batching (opt-in) and paged KV cache (pending)
 6. CUDA Graph decode acceleration
 7. Speculative decoding and advanced optimizations
 8. Browser playground, benchmarks, and release tooling
