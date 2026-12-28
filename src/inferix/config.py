@@ -19,11 +19,14 @@ class ServerConfig:
     queue_size: int = 32
     kv_cache: str = "dense"
     kv_gather: str = "copy"
+    kv_attention: str = "auto"
     speculate: int = 0
     cuda_graphs: bool = False
     model_impl: str = "transformers"
     prefix_cache_pages: int = 0
     prefill_chunk_size: int = 0
+    mixed_prefill: bool = False
+    kv_capacity_pages: int = 0
 
 
 @dataclass(frozen=True)

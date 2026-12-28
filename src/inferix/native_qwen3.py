@@ -9,6 +9,8 @@ from torch import nn
 from torch.nn import functional as F
 from transformers import DynamicCache
 
+from inferix.metal_attention import MetalPagedDecode
+
 
 class RMSNorm(nn.Module):
     def __init__(self, size: int, eps: float) -> None:
@@ -50,6 +52,15 @@ class Attention(nn.Module):
         k = self.k_norm(self.k_proj(x).view(head_shape)).transpose(1, 2)
         v = self.v_proj(x).view(head_shape).transpose(1, 2)
         q, k = rotate(q, cos, sin), rotate(k, cos, sin)
+        if isinstance(cache, MixedBatchCache):
+            attended = cache.attend(self, q, k, v)
+        elif isinstance(cache, MetalPagedDecode):
+            attended = cache.attend(q, k, v, self.layer)
+        else:
+            attended = self._dense_attention(q, k, v, mask, cache)
+        return self.o_proj(attended.transpose(1, 2).contiguous().flatten(2))
+
+    def _dense_attention(self, q, k, v, mask, cache):
         if cache is not None:
             k, v = cache.update(k, v, self.layer)
         options = {}
@@ -58,11 +69,10 @@ class Attention(nn.Module):
         elif self.groups != 1:
             k = self._expand_heads(k)
             v = self._expand_heads(v)
-        attended = F.scaled_dot_product_attention(
+        return F.scaled_dot_product_attention(
             q, k, v, attn_mask=mask, is_causal=mask is None and q.shape[-2] > 1,
             scale=self.head_dim ** -0.5, **options,
         )
-        return self.o_proj(attended.transpose(1, 2).contiguous().flatten(2))
 
     def _expand_heads(self, x: torch.Tensor) -> torch.Tensor:
         b, h, t, d = x.shape
@@ -113,6 +123,39 @@ def _build_attention_mask(padding, query_positions, key_count):
     return allowed
 
 
+class MixedBatchCache:
+    """Run attention per request segment while sharing the other model operations."""
+
+    def __init__(
+        self, decode_count, decode, decode_mask, prefill, padding, query_positions, end,
+    ):
+        self.decode_count = decode_count
+        self.decode = decode
+        self.prefill = prefill
+        self.prefill_mask = _build_attention_mask(padding, query_positions, end)
+        self.decode_mask = None
+        if decode_mask is not None:
+            width = decode_mask.shape[-1]
+            position = torch.arange(width - 1, width, device=decode_mask.device)
+            self.decode_mask = _build_attention_mask(decode_mask, position, width)
+
+    def attend(self, attention, q, k, v):
+        count = self.decode_count
+        decode_q = q[:, :, :count].transpose(0, 2)
+        decode_k = k[:, :, :count].transpose(0, 2)
+        decode_v = v[:, :, :count].transpose(0, 2)
+        if isinstance(self.decode, MetalPagedDecode):
+            decode_output = self.decode.attend(decode_q, decode_k, decode_v, attention.layer)
+        else:
+            decode_output = attention._dense_attention(
+                decode_q, decode_k, decode_v, self.decode_mask, self.decode,
+            )
+        prefill_output = attention._dense_attention(
+            q[:, :, count:], k[:, :, count:], v[:, :, count:], self.prefill_mask, self.prefill,
+        )
+        return torch.cat((decode_output.transpose(0, 2), prefill_output), dim=2)
+
+
 class NativeQwen3(nn.Module):
     """Text-only dense Qwen3 with default RoPE and full causal attention."""
 
@@ -158,22 +201,31 @@ class NativeQwen3(nn.Module):
         use_cache=True,
         logits_to_keep: int = 0,
         return_logits: bool = True,
+        logit_indices: tuple[int, ...] = (),
     ):
         cache = past_key_values
+        if isinstance(cache, MetalPagedDecode) and (
+            input_ids.shape[1] != 1 or attention_mask is not None
+        ):
+            raise ValueError("Direct attention requires one unmasked decode token per request")
         if use_cache and cache is None:
             cache = DynamicCache()
-        cached = cache.get_seq_length() if cache is not None else 0
+        mixed = isinstance(cache, MixedBatchCache)
+        cached = cache.get_seq_length() if cache is not None and not mixed else 0
         end = cached + input_ids.shape[1]
         positions = torch.arange(cached, end, device=input_ids.device)
         rope_positions = positions[None, :] if position_ids is None else position_ids
         freqs = (self.inverse_freq.float()[None, :, None] @ rope_positions[:, None, :].float())
         angles = freqs.transpose(1, 2).repeat(1, 1, 2).unsqueeze(1)
         cos, sin = angles.cos().to(self.dtype), angles.sin().to(self.dtype)
-        mask = _build_attention_mask(attention_mask, positions, end)
+        mask = None if mixed else _build_attention_mask(attention_mask, positions, end)
         x = self.model.embed_tokens(input_ids)
         for layer in self.model.layers:
             x = layer(x, cos, sin, mask, cache)
-        logits = self.lm_head(self.model.norm(x)[:, -logits_to_keep:, :]) if return_logits else None
+        logits = None
+        if return_logits:
+            states = x[:, logit_indices, :] if logit_indices else x[:, -logits_to_keep:, :]
+            logits = self.lm_head(self.model.norm(states))
         return SimpleNamespace(logits=logits, past_key_values=cache)
 
 

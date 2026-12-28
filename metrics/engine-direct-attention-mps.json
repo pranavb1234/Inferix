@@ -1,0 +1,1347 @@
+{
+  "model": "Qwen/Qwen3-0.6B",
+  "model_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "device": "mps",
+  "dtype": "torch.float16",
+  "torch": "2.8.0",
+  "transformers": "4.57.6",
+  "mode": "sweep",
+  "model_impl": "native",
+  "result": {
+    "batch_size": 4,
+    "output_tokens_per_request": 8,
+    "requests": 4,
+    "workload": "random",
+    "sweep": [
+      {
+        "prompt_lengths": [
+          32,
+          24,
+          16,
+          8
+        ],
+        "modes": {
+          "paged": {
+            "median_tokens_s": 18.394598483638397,
+            "runs": [
+              {
+                "wall_ms": 1771.208916000001,
+                "output_tokens": 32,
+                "tokens_s": 18.06675638934057
+              },
+              {
+                "wall_ms": 1739.6411250000003,
+                "output_tokens": 32,
+                "tokens_s": 18.394598483638397
+              },
+              {
+                "wall_ms": 1709.3346250000004,
+                "output_tokens": 32,
+                "tokens_s": 18.720734683532193
+              }
+            ],
+            "profile_runs": [
+              {
+                "wall_ms": 1783.4367909999996,
+                "output_tokens": 32,
+                "tokens_s": 17.942884301527233,
+                "prefill_ms": 421.6226250000012,
+                "decode_ms": 1361.1873740000035,
+                "kv_pack_ms": 113.44120699999749,
+                "kv_writeback_ms": 29.156291999996142,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    271,
+                    32313,
+                    11,
+                    1077,
+                    594,
+                    1490,
+                    13,
+                    576
+                  ],
+                  [
+                    819,
+                    271,
+                    32313,
+                    11,
+                    1077,
+                    594,
+                    1490,
+                    13
+                  ],
+                  [
+                    369,
+                    279,
+                    1156,
+                    31559,
+                    315,
+                    279,
+                    3409,
+                    330
+                  ],
+                  [
+                    99525,
+                    100507,
+                    3837,
+                    101090,
+                    101088,
+                    110036,
+                    3837,
+                    105460
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1240369408,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 8,
+                  "live_pages": 0,
+                  "peak_live_pages": 8,
+                  "reserved_bytes": 14680064
+                }
+              },
+              {
+                "wall_ms": 1762.7810420000003,
+                "output_tokens": 32,
+                "tokens_s": 18.15313373446184,
+                "prefill_ms": 423.8294989999964,
+                "decode_ms": 1338.3896249999943,
+                "kv_pack_ms": 110.57745600000146,
+                "kv_writeback_ms": 29.468374999996882,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    271,
+                    32313,
+                    11,
+                    1077,
+                    594,
+                    1490,
+                    13,
+                    576
+                  ],
+                  [
+                    819,
+                    271,
+                    32313,
+                    11,
+                    1077,
+                    594,
+                    1490,
+                    13
+                  ],
+                  [
+                    369,
+                    279,
+                    1156,
+                    31559,
+                    315,
+                    279,
+                    3409,
+                    330
+                  ],
+                  [
+                    99525,
+                    100507,
+                    3837,
+                    101090,
+                    101088,
+                    110036,
+                    3837,
+                    105460
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1240369408,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 8,
+                  "live_pages": 0,
+                  "peak_live_pages": 8,
+                  "reserved_bytes": 14680064
+                }
+              },
+              {
+                "wall_ms": 1798.0963749999964,
+                "output_tokens": 32,
+                "tokens_s": 17.796598917007472,
+                "prefill_ms": 425.11849899999993,
+                "decode_ms": 1372.3795819999937,
+                "kv_pack_ms": 117.73058199999653,
+                "kv_writeback_ms": 27.106999999993775,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    271,
+                    32313,
+                    11,
+                    1077,
+                    594,
+                    1490,
+                    13,
+                    576
+                  ],
+                  [
+                    819,
+                    271,
+                    32313,
+                    11,
+                    1077,
+                    594,
+                    1490,
+                    13
+                  ],
+                  [
+                    369,
+                    279,
+                    1156,
+                    31559,
+                    315,
+                    279,
+                    3409,
+                    330
+                  ],
+                  [
+                    99525,
+                    100507,
+                    3837,
+                    101090,
+                    101088,
+                    110036,
+                    3837,
+                    105460
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1240369408,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 8,
+                  "live_pages": 0,
+                  "peak_live_pages": 8,
+                  "reserved_bytes": 14680064
+                }
+              }
+            ],
+            "median_profile_ms": {
+              "prefill_ms": 423.8294989999964,
+              "decode_ms": 1361.1873740000035,
+              "kv_pack_ms": 113.44120699999749,
+              "kv_writeback_ms": 29.156291999996142
+            }
+          },
+          "paged_metal_direct": {
+            "median_tokens_s": 21.449363666085024,
+            "runs": [
+              {
+                "wall_ms": 1491.8857499999997,
+                "output_tokens": 32,
+                "tokens_s": 21.449363666085024
+              },
+              {
+                "wall_ms": 1498.5597079999984,
+                "output_tokens": 32,
+                "tokens_s": 21.353837173900605
+              },
+              {
+                "wall_ms": 1478.4689170000006,
+                "output_tokens": 32,
+                "tokens_s": 21.644012689108152
+              }
+            ],
+            "profile_runs": [
+              {
+                "wall_ms": 1516.7305839999976,
+                "output_tokens": 32,
+                "tokens_s": 21.09801195912329,
+                "prefill_ms": 424.05379200000584,
+                "decode_ms": 1092.1063330000036,
+                "kv_pack_ms": 0.0,
+                "kv_writeback_ms": 15.032374000004012,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    271,
+                    32313,
+                    11,
+                    1077,
+                    594,
+                    1490,
+                    13,
+                    576
+                  ],
+                  [
+                    819,
+                    271,
+                    32313,
+                    11,
+                    1077,
+                    594,
+                    1490,
+                    13
+                  ],
+                  [
+                    369,
+                    279,
+                    1156,
+                    31559,
+                    315,
+                    279,
+                    3409,
+                    330
+                  ],
+                  [
+                    99525,
+                    100507,
+                    3837,
+                    101090,
+                    101088,
+                    110036,
+                    3837,
+                    105460
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1213448960,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 8,
+                  "live_pages": 0,
+                  "peak_live_pages": 8,
+                  "reserved_bytes": 14794752
+                }
+              },
+              {
+                "wall_ms": 1492.3928330000003,
+                "output_tokens": 32,
+                "tokens_s": 21.442075633446837,
+                "prefill_ms": 414.29424999999753,
+                "decode_ms": 1077.5375410000051,
+                "kv_pack_ms": 0.0,
+                "kv_writeback_ms": 15.296501000005236,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    271,
+                    32313,
+                    11,
+                    1077,
+                    594,
+                    1490,
+                    13,
+                    576
+                  ],
+                  [
+                    819,
+                    271,
+                    32313,
+                    11,
+                    1077,
+                    594,
+                    1490,
+                    13
+                  ],
+                  [
+                    369,
+                    279,
+                    1156,
+                    31559,
+                    315,
+                    279,
+                    3409,
+                    330
+                  ],
+                  [
+                    99525,
+                    100507,
+                    3837,
+                    101090,
+                    101088,
+                    110036,
+                    3837,
+                    105460
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1213448960,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 8,
+                  "live_pages": 0,
+                  "peak_live_pages": 8,
+                  "reserved_bytes": 14794752
+                }
+              },
+              {
+                "wall_ms": 1504.5123749999973,
+                "output_tokens": 32,
+                "tokens_s": 21.269349811762137,
+                "prefill_ms": 414.1824180000029,
+                "decode_ms": 1089.7733330000178,
+                "kv_pack_ms": 0.0,
+                "kv_writeback_ms": 16.14424899999989,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    271,
+                    32313,
+                    11,
+                    1077,
+                    594,
+                    1490,
+                    13,
+                    576
+                  ],
+                  [
+                    819,
+                    271,
+                    32313,
+                    11,
+                    1077,
+                    594,
+                    1490,
+                    13
+                  ],
+                  [
+                    369,
+                    279,
+                    1156,
+                    31559,
+                    315,
+                    279,
+                    3409,
+                    330
+                  ],
+                  [
+                    99525,
+                    100507,
+                    3837,
+                    101090,
+                    101088,
+                    110036,
+                    3837,
+                    105460
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1213448960,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 8,
+                  "live_pages": 0,
+                  "peak_live_pages": 8,
+                  "reserved_bytes": 14794752
+                }
+              }
+            ],
+            "median_profile_ms": {
+              "prefill_ms": 414.29424999999753,
+              "decode_ms": 1089.7733330000178,
+              "kv_pack_ms": 0.0,
+              "kv_writeback_ms": 15.296501000005236
+            },
+            "exact_requests_per_profile": [
+              4,
+              4,
+              4
+            ]
+          }
+        }
+      },
+      {
+        "prompt_lengths": [
+          128,
+          96,
+          64,
+          32
+        ],
+        "modes": {
+          "paged": {
+            "median_tokens_s": 13.883192104189927,
+            "runs": [
+              {
+                "wall_ms": 2284.899750000001,
+                "output_tokens": 32,
+                "tokens_s": 14.004990809771845
+              },
+              {
+                "wall_ms": 2304.9454160000023,
+                "output_tokens": 32,
+                "tokens_s": 13.883192104189927
+              },
+              {
+                "wall_ms": 2311.7570829999963,
+                "output_tokens": 32,
+                "tokens_s": 13.842284829716277
+              }
+            ],
+            "profile_runs": [
+              {
+                "wall_ms": 2418.128958000004,
+                "output_tokens": 32,
+                "tokens_s": 13.233371981313475,
+                "prefill_ms": 695.9713330000029,
+                "decode_ms": 1721.2408329999962,
+                "kv_pack_ms": 247.75728899998484,
+                "kv_writeback_ms": 41.856293000002154,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    89720,
+                    1,
+                    2303,
+                    1,
+                    2303,
+                    1,
+                    2303,
+                    1
+                  ],
+                  [
+                    220,
+                    16,
+                    15,
+                    15,
+                    15,
+                    15,
+                    15,
+                    15
+                  ],
+                  [
+                    4427,
+                    220,
+                    220,
+                    14880,
+                    108965,
+                    99360,
+                    107083,
+                    87335
+                  ],
+                  [
+                    271,
+                    100001,
+                    20412,
+                    104811,
+                    9370,
+                    100397,
+                    16476,
+                    3837
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1361809408,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 24,
+                  "live_pages": 0,
+                  "peak_live_pages": 24,
+                  "reserved_bytes": 44040192
+                }
+              },
+              {
+                "wall_ms": 2043.115708000002,
+                "output_tokens": 32,
+                "tokens_s": 15.66235327480531,
+                "prefill_ms": 609.5931679999965,
+                "decode_ms": 1433.060541999993,
+                "kv_pack_ms": 149.39020999999997,
+                "kv_writeback_ms": 19.47062600000038,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    89720,
+                    1,
+                    2303,
+                    1,
+                    2303,
+                    1,
+                    2303,
+                    1
+                  ],
+                  [
+                    220,
+                    16,
+                    15,
+                    15,
+                    15,
+                    15,
+                    15,
+                    15
+                  ],
+                  [
+                    4427,
+                    220,
+                    220,
+                    14880,
+                    108965,
+                    99360,
+                    107083,
+                    87335
+                  ],
+                  [
+                    271,
+                    100001,
+                    20412,
+                    104811,
+                    9370,
+                    100397,
+                    16476,
+                    3837
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1356533760,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 24,
+                  "live_pages": 0,
+                  "peak_live_pages": 24,
+                  "reserved_bytes": 44040192
+                }
+              },
+              {
+                "wall_ms": 2062.436083999998,
+                "output_tokens": 32,
+                "tokens_s": 15.515632338015296,
+                "prefill_ms": 617.8777080000089,
+                "decode_ms": 1444.0587910000172,
+                "kv_pack_ms": 152.73391699997774,
+                "kv_writeback_ms": 23.21420800001306,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    89720,
+                    1,
+                    2303,
+                    1,
+                    2303,
+                    1,
+                    2303,
+                    1
+                  ],
+                  [
+                    220,
+                    16,
+                    15,
+                    15,
+                    15,
+                    15,
+                    15,
+                    15
+                  ],
+                  [
+                    4427,
+                    220,
+                    220,
+                    14880,
+                    108965,
+                    99360,
+                    107083,
+                    87335
+                  ],
+                  [
+                    271,
+                    100001,
+                    20412,
+                    104811,
+                    9370,
+                    100397,
+                    16476,
+                    3837
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1356533760,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 24,
+                  "live_pages": 0,
+                  "peak_live_pages": 24,
+                  "reserved_bytes": 44040192
+                }
+              }
+            ],
+            "median_profile_ms": {
+              "prefill_ms": 617.8777080000089,
+              "decode_ms": 1444.0587910000172,
+              "kv_pack_ms": 152.73391699997774,
+              "kv_writeback_ms": 23.21420800001306
+            }
+          },
+          "paged_metal_direct": {
+            "median_tokens_s": 17.43147845833558,
+            "runs": [
+              {
+                "wall_ms": 1835.759374999995,
+                "output_tokens": 32,
+                "tokens_s": 17.43147845833558
+              },
+              {
+                "wall_ms": 1777.6492089999963,
+                "output_tokens": 32,
+                "tokens_s": 18.001301853024966
+              },
+              {
+                "wall_ms": 1926.3123329999985,
+                "output_tokens": 32,
+                "tokens_s": 16.612051665663103
+              }
+            ],
+            "profile_runs": [
+              {
+                "wall_ms": 1635.475083000003,
+                "output_tokens": 32,
+                "tokens_s": 19.56618008591204,
+                "prefill_ms": 615.9064169999908,
+                "decode_ms": 1019.1297910000117,
+                "kv_pack_ms": 0.0,
+                "kv_writeback_ms": 9.612374999989015,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    89720,
+                    1,
+                    2303,
+                    1,
+                    2303,
+                    1,
+                    2303,
+                    1
+                  ],
+                  [
+                    220,
+                    16,
+                    15,
+                    15,
+                    15,
+                    15,
+                    15,
+                    15
+                  ],
+                  [
+                    4427,
+                    220,
+                    220,
+                    14880,
+                    108965,
+                    99360,
+                    107083,
+                    87335
+                  ],
+                  [
+                    271,
+                    100001,
+                    20412,
+                    104811,
+                    9370,
+                    100397,
+                    16476,
+                    3837
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1244811520,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 25,
+                  "live_pages": 0,
+                  "peak_live_pages": 24,
+                  "reserved_bytes": 45989888
+                }
+              },
+              {
+                "wall_ms": 1636.5365420000016,
+                "output_tokens": 32,
+                "tokens_s": 19.553489444783793,
+                "prefill_ms": 625.5553759999941,
+                "decode_ms": 1010.542418,
+                "kv_pack_ms": 0.0,
+                "kv_writeback_ms": 9.62987399999804,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    89720,
+                    1,
+                    2303,
+                    1,
+                    2303,
+                    1,
+                    2303,
+                    1
+                  ],
+                  [
+                    220,
+                    16,
+                    15,
+                    15,
+                    15,
+                    15,
+                    15,
+                    15
+                  ],
+                  [
+                    4427,
+                    220,
+                    220,
+                    14880,
+                    108965,
+                    99360,
+                    107083,
+                    87335
+                  ],
+                  [
+                    271,
+                    100001,
+                    20412,
+                    104811,
+                    9370,
+                    100397,
+                    16476,
+                    3837
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1244811520,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 25,
+                  "live_pages": 0,
+                  "peak_live_pages": 24,
+                  "reserved_bytes": 45989888
+                }
+              },
+              {
+                "wall_ms": 1798.0940829999952,
+                "output_tokens": 32,
+                "tokens_s": 17.79662160202998,
+                "prefill_ms": 659.6140409999975,
+                "decode_ms": 1137.8879580000075,
+                "kv_pack_ms": 0.0,
+                "kv_writeback_ms": 16.946333999996455,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    89720,
+                    1,
+                    2303,
+                    1,
+                    2303,
+                    1,
+                    2303,
+                    1
+                  ],
+                  [
+                    220,
+                    16,
+                    15,
+                    15,
+                    15,
+                    15,
+                    15,
+                    15
+                  ],
+                  [
+                    4427,
+                    220,
+                    220,
+                    14880,
+                    108965,
+                    99360,
+                    107083,
+                    87335
+                  ],
+                  [
+                    271,
+                    100001,
+                    20412,
+                    104811,
+                    9370,
+                    100397,
+                    16476,
+                    3837
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1244811520,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 25,
+                  "live_pages": 0,
+                  "peak_live_pages": 24,
+                  "reserved_bytes": 45989888
+                }
+              }
+            ],
+            "median_profile_ms": {
+              "prefill_ms": 625.5553759999941,
+              "decode_ms": 1019.1297910000117,
+              "kv_pack_ms": 0.0,
+              "kv_writeback_ms": 9.62987399999804
+            },
+            "exact_requests_per_profile": [
+              4,
+              4,
+              4
+            ]
+          }
+        }
+      },
+      {
+        "prompt_lengths": [
+          512,
+          384,
+          256,
+          128
+        ],
+        "modes": {
+          "paged": {
+            "median_tokens_s": 7.100124915848029,
+            "runs": [
+              {
+                "wall_ms": 4506.962958999992,
+                "output_tokens": 32,
+                "tokens_s": 7.100124915848029
+              },
+              {
+                "wall_ms": 4513.506249999992,
+                "output_tokens": 32,
+                "tokens_s": 7.089831768816108
+              },
+              {
+                "wall_ms": 4343.567125000007,
+                "output_tokens": 32,
+                "tokens_s": 7.367216639940829
+              }
+            ],
+            "profile_runs": [
+              {
+                "wall_ms": 5262.909917000002,
+                "output_tokens": 32,
+                "tokens_s": 6.0802864773792,
+                "prefill_ms": 1864.580083000007,
+                "decode_ms": 3390.360916999981,
+                "kv_pack_ms": 604.5272090000395,
+                "kv_writeback_ms": 31.805459000011638,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198
+                  ],
+                  [
+                    7755,
+                    220,
+                    17,
+                    15,
+                    17,
+                    18,
+                    13,
+                    15
+                  ],
+                  [
+                    1419,
+                    13,
+                    220,
+                    17,
+                    15,
+                    17,
+                    18,
+                    13
+                  ],
+                  [
+                    9370,
+                    105691,
+                    198,
+                    151668,
+                    271,
+                    151645,
+                    198,
+                    151668
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1809157888,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 84,
+                  "live_pages": 0,
+                  "peak_live_pages": 84,
+                  "reserved_bytes": 154140672
+                }
+              },
+              {
+                "wall_ms": 4258.672417,
+                "output_tokens": 32,
+                "tokens_s": 7.514078770712832,
+                "prefill_ms": 1712.3534179999924,
+                "decode_ms": 2545.520458999988,
+                "kv_pack_ms": 560.0988759999979,
+                "kv_writeback_ms": 31.93954299999291,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198
+                  ],
+                  [
+                    7755,
+                    220,
+                    17,
+                    15,
+                    17,
+                    18,
+                    13,
+                    15
+                  ],
+                  [
+                    1419,
+                    13,
+                    220,
+                    17,
+                    15,
+                    17,
+                    18,
+                    13
+                  ],
+                  [
+                    9370,
+                    105691,
+                    198,
+                    151668,
+                    271,
+                    151645,
+                    198,
+                    151668
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1810038528,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 84,
+                  "live_pages": 0,
+                  "peak_live_pages": 84,
+                  "reserved_bytes": 154140672
+                }
+              },
+              {
+                "wall_ms": 4414.403334,
+                "output_tokens": 32,
+                "tokens_s": 7.248997787205822,
+                "prefill_ms": 1704.533832999985,
+                "decode_ms": 2708.8015849999465,
+                "kv_pack_ms": 600.8445000000364,
+                "kv_writeback_ms": 38.65245800000139,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198
+                  ],
+                  [
+                    7755,
+                    220,
+                    17,
+                    15,
+                    17,
+                    18,
+                    13,
+                    15
+                  ],
+                  [
+                    1419,
+                    13,
+                    220,
+                    17,
+                    15,
+                    17,
+                    18,
+                    13
+                  ],
+                  [
+                    9370,
+                    105691,
+                    198,
+                    151668,
+                    271,
+                    151645,
+                    198,
+                    151668
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1810038528,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 84,
+                  "live_pages": 0,
+                  "peak_live_pages": 84,
+                  "reserved_bytes": 154140672
+                }
+              }
+            ],
+            "median_profile_ms": {
+              "prefill_ms": 1712.3534179999924,
+              "decode_ms": 2708.8015849999465,
+              "kv_pack_ms": 600.8445000000364,
+              "kv_writeback_ms": 31.93954299999291
+            }
+          },
+          "paged_metal_direct": {
+            "median_tokens_s": 9.752763510381289,
+            "runs": [
+              {
+                "wall_ms": 3281.121291000005,
+                "output_tokens": 32,
+                "tokens_s": 9.752763510381289
+              },
+              {
+                "wall_ms": 3168.260917000012,
+                "output_tokens": 32,
+                "tokens_s": 10.100178248671645
+              },
+              {
+                "wall_ms": 3340.796124999997,
+                "output_tokens": 32,
+                "tokens_s": 9.578555171486267
+              }
+            ],
+            "profile_runs": [
+              {
+                "wall_ms": 3216.750250000004,
+                "output_tokens": 32,
+                "tokens_s": 9.947928036999441,
+                "prefill_ms": 1928.6783330000078,
+                "decode_ms": 1285.9998749999872,
+                "kv_pack_ms": 0.0,
+                "kv_writeback_ms": 16.403500999985,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198
+                  ],
+                  [
+                    7755,
+                    220,
+                    17,
+                    15,
+                    17,
+                    18,
+                    13,
+                    15
+                  ],
+                  [
+                    1419,
+                    13,
+                    220,
+                    17,
+                    15,
+                    17,
+                    18,
+                    13
+                  ],
+                  [
+                    9370,
+                    105691,
+                    198,
+                    151668,
+                    271,
+                    151645,
+                    198,
+                    151668
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1364369152,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 90,
+                  "live_pages": 0,
+                  "peak_live_pages": 84,
+                  "reserved_bytes": 165265408
+                }
+              },
+              {
+                "wall_ms": 3103.678166999998,
+                "output_tokens": 32,
+                "tokens_s": 10.31034736147629,
+                "prefill_ms": 1823.3850840000086,
+                "decode_ms": 1278.1512499999794,
+                "kv_pack_ms": 0.0,
+                "kv_writeback_ms": 18.028292000010993,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198
+                  ],
+                  [
+                    7755,
+                    220,
+                    17,
+                    15,
+                    17,
+                    18,
+                    13,
+                    15
+                  ],
+                  [
+                    1419,
+                    13,
+                    220,
+                    17,
+                    15,
+                    17,
+                    18,
+                    13
+                  ],
+                  [
+                    9370,
+                    105691,
+                    198,
+                    151668,
+                    271,
+                    151645,
+                    198,
+                    151668
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1364369152,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 90,
+                  "live_pages": 0,
+                  "peak_live_pages": 84,
+                  "reserved_bytes": 165265408
+                }
+              },
+              {
+                "wall_ms": 3012.2895000000085,
+                "output_tokens": 32,
+                "tokens_s": 10.623148937046027,
+                "prefill_ms": 1795.4899580000188,
+                "decode_ms": 1216.0727919999772,
+                "kv_pack_ms": 0.0,
+                "kv_writeback_ms": 13.342166000001043,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198
+                  ],
+                  [
+                    7755,
+                    220,
+                    17,
+                    15,
+                    17,
+                    18,
+                    13,
+                    15
+                  ],
+                  [
+                    1419,
+                    13,
+                    220,
+                    17,
+                    15,
+                    17,
+                    18,
+                    13
+                  ],
+                  [
+                    9370,
+                    105691,
+                    198,
+                    151668,
+                    271,
+                    151645,
+                    198,
+                    151668
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1364369152,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 90,
+                  "live_pages": 0,
+                  "peak_live_pages": 84,
+                  "reserved_bytes": 165265408
+                }
+              }
+            ],
+            "median_profile_ms": {
+              "prefill_ms": 1823.3850840000086,
+              "decode_ms": 1278.1512499999794,
+              "kv_pack_ms": 0.0,
+              "kv_writeback_ms": 16.403500999985
+            },
+            "exact_requests_per_profile": [
+              4,
+              4,
+              4
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

@@ -7,6 +7,7 @@ from typing import Optional
 import uvicorn
 
 from inferix.app import create_app
+from inferix.batching import MAX_CONTEXT, PAGE_SIZE
 from inferix.config import ModelConfig, ServerConfig
 from inferix.runtime import GenerationRequest, QwenRuntime
 
@@ -21,10 +22,21 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--model-impl", choices=("transformers", "native"), default="transformers")
     serve.add_argument("--prefix-cache-pages", type=int, default=0, help="Retained prefix pages.")
     serve.add_argument("--prefill-chunk-size", type=int, default=0, help="Prompt tokens per chunk.")
+    serve.add_argument(
+        "--mixed-prefill", action="store_true", help="Batch prompt and decode tokens.",
+    )
     serve.add_argument("--batch-size", type=int, default=1, help="Use 2–8 for batched decoding.")
     serve.add_argument("--queue-size", type=int, default=32, help="Pending batched requests.")
     serve.add_argument("--kv-cache", choices=("dense", "paged"), default="dense")
+    serve.add_argument(
+        "--kv-capacity-pages", type=int, default=0,
+        help="Cap live KV pages and requeue newer requests under pressure. Zero uses stock sizing.",
+    )
     serve.add_argument("--kv-gather", choices=("copy", "indexed"), default="copy")
+    serve.add_argument(
+        "--kv-attention", choices=("auto", "dense", "metal-direct"), default="auto",
+        help="Auto enables direct KV for supported native FP16 MPS. Dense uses KV gather.",
+    )
     serve.add_argument("--speculate", type=int, default=0, help="Prompt-lookup draft tokens (0–4).")
     serve.add_argument("--cuda-graphs", action="store_true", help="Capture full decode batches.")
     serve.add_argument("--device", default="auto", help="PyTorch device: auto, cuda, mps, or cpu.")
@@ -92,6 +104,27 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             parser.error("--kv-gather indexed requires --kv-cache paged")
         if not 0 <= args.speculate <= 4 or (args.speculate and args.kv_cache != "paged"):
             parser.error("--speculate must be 0–4 and requires --kv-cache paged when enabled")
+        max_pages = args.batch_size * (MAX_CONTEXT // PAGE_SIZE) + args.prefix_cache_pages
+        if not 0 <= args.kv_capacity_pages <= max_pages:
+            parser.error(f"--kv-capacity-pages must be between 0 and {max_pages}")
+        if args.kv_capacity_pages and (
+            args.kv_cache != "paged" or args.model_impl != "native"
+            or args.speculate or args.cuda_graphs
+        ):
+            parser.error("--kv-capacity-pages requires native paged KV with speculation and "
+                         "CUDA Graphs off")
+        if args.kv_attention == "metal-direct" and (
+            args.model_impl != "native" or args.kv_cache != "paged"
+            or args.device not in {"auto", "mps"}
+            or args.dtype not in {"auto", "float16"} or args.kv_gather != "copy"
+            or args.speculate or args.cuda_graphs
+        ):
+            parser.error("--kv-attention metal-direct requires native paged FP16 MPS decode "
+                         "with copy gather, speculation off and CUDA Graphs off")
+        if args.mixed_prefill and (
+            not args.prefill_chunk_size or args.speculate or args.cuda_graphs
+        ):
+            parser.error("--mixed-prefill requires chunking with speculation and CUDA Graphs off")
         if args.cuda_graphs and (
             args.batch_size == 1 or args.device.split(":", 1)[0] != "cuda"
         ):
@@ -108,11 +141,14 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             queue_size=args.queue_size,
             kv_cache=args.kv_cache,
             kv_gather=args.kv_gather,
+            kv_attention=args.kv_attention,
             speculate=args.speculate,
             cuda_graphs=args.cuda_graphs,
             model_impl=args.model_impl,
             prefix_cache_pages=args.prefix_cache_pages,
             prefill_chunk_size=args.prefill_chunk_size,
+            mixed_prefill=args.mixed_prefill,
+            kv_capacity_pages=args.kv_capacity_pages,
         )
         uvicorn.run(
             create_app(config),

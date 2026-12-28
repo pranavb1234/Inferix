@@ -131,3 +131,102 @@ def test_worker_decodes_short_request_while_long_prefill_is_incomplete():
     finally:
         resume.set()
         backend.close()
+
+
+@pytest.mark.parametrize("device", ["cpu", "mps"])
+def test_mixed_forward_matches_separate_steps(device):
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+    if device == "mps" and (
+        not torch.backends.mps.is_available() or not hasattr(torch.mps, "compile_shader")
+    ):
+        pytest.skip("Metal shader compilation unavailable")
+    from inferix.native_qwen3 import NativeQwen3
+    from inferix.paged_cache import MetalPagePool
+
+    cfg = transformers.Qwen3Config(
+        vocab_size=64, hidden_size=32, intermediate_size=64, num_hidden_layers=2,
+        num_attention_heads=2, num_key_value_heads=1, head_dim=128, eos_token_id=None,
+    )
+    torch.manual_seed(31)
+    dtype = torch.float16 if device == "mps" else torch.float32
+    model = NativeQwen3(cfg).to(device=device, dtype=dtype).eval()
+    model.generation_config = transformers.GenerationConfig.from_model_config(cfg)
+
+    ids = {
+        name: torch.arange(1, length + 1, device=device)[None, :]
+        for name, length in (("short", 7), ("medium", 15), ("long", 35))
+    }
+    runtimes = [
+        BatchedRuntime(
+            ModelConfig(model_impl="native", device=device),
+            batch_size=3, queue_size=3, paged=True, direct_attention=None,
+            prefill_chunk_size=9, mixed_prefill=mixed,
+        )
+        for mixed in (False, True)
+    ]
+    calls = []
+    hook = model.register_forward_pre_hook(
+        lambda _, __, kwargs: calls.append(kwargs["input_ids"].shape),
+        with_kwargs=True,
+    )
+    try:
+        results = []
+        for runtime in runtimes:
+            assert isinstance(runtime.page_pool, MetalPagePool) == (device == "mps")
+            runtime._model = model
+            runtime._device = device
+            runtime._tokenizer = SimpleNamespace(decode=lambda tokens, **_: str(tokens))
+            runtime._encode = lambda request: {"input_ids": ids[request.prompt]}
+            seqs = [
+                Sequence(GenerationRequest(name, max_new_tokens=6, temperature=0),
+                         Future(), lambda: None)
+                for name in ids
+            ]
+            with torch.inference_mode():
+                assert runtime._prefill(seqs[0])
+                assert runtime._prefill(seqs[1])
+                active = seqs[:2]
+                long = seqs[-1]
+                while long.prefill_offset < 35:
+                    before = len(calls)
+                    if runtime.mixed_prefill:
+                        active, admitted = runtime._mixed_step(active, long)
+                        assert len(calls) == before + 1
+                        assert calls[-1] == (1, 10 if admitted else 11)
+                    else:
+                        admitted = runtime._prefill_chunk(long)
+                        active = runtime._decode(active)
+                    if admitted:
+                        active.append(long)
+                while active:
+                    active = runtime._decode(active)
+                results.append([seq.future.result() for seq in seqs])
+                assert runtime.page_pool.stats()["live_pages"] == 0
+                if runtime.mixed_prefill:
+                    assert runtime.prefill_stats["mixed_steps"] == 4
+                    assert runtime.prefill_stats["mixed_decode_tokens"] == 8
+                    cancel = Event()
+                    decode = Sequence(
+                        GenerationRequest("short", max_new_tokens=3), Future(), lambda: None,
+                    )
+                    prompt = Sequence(
+                        GenerationRequest("long"), Future(), lambda: None, cancel_event=cancel,
+                    )
+                    assert runtime._prefill(decode)
+                    assert not runtime._prefill_chunk(prompt)
+                    cancel_hook = model.register_forward_pre_hook(lambda *_: cancel.set())
+                    try:
+                        active, admitted = runtime._mixed_step([decode], prompt)
+                    finally:
+                        cancel_hook.remove()
+                    assert not admitted and prompt.future.result().finish_reason == "cancelled"
+                    assert active == [decode]
+                    assert runtime.page_pool.stats()["live_pages"] == 1
+                    assert not runtime._decode(active)
+                    assert runtime.page_pool.stats()["live_pages"] == 0
+        assert results[0] == results[1]
+    finally:
+        hook.remove()
+        for runtime in runtimes:
+            runtime.close()

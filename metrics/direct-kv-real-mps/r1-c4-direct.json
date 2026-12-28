@@ -1,0 +1,180 @@
+{
+  "mode": "direct",
+  "concurrency": 4,
+  "wall_seconds": 8.813925916000002,
+  "output_tokens_s": 20.422227474506485,
+  "mps_peak_sampled_tensor_bytes": 1360666112,
+  "mps_peak_sampled_driver_bytes": 2389131264,
+  "mps_sample_count": 162,
+  "metrics": {
+    "requests": {
+      "queued": 0,
+      "running": 0,
+      "finished": 13,
+      "cancelled": 0,
+      "failed": 0
+    },
+    "kv_cache": {
+      "page_size_tokens": 16,
+      "capacity_pages": 1024,
+      "reserved_pages": 90,
+      "live_pages": 0,
+      "peak_live_pages": 73,
+      "reserved_bytes": 165265408
+    }
+  },
+  "rows": [
+    {
+      "request_id": "req-c015208f2a9f41b2963e8cc2eda0a447",
+      "model": "Qwen/Qwen3-0.6B",
+      "prompt": "What is 17 times 6? Show one line of arithmetic.",
+      "max_tokens": 16,
+      "temperature": 0,
+      "client_latency_ms": 3007.129,
+      "usage": {
+        "prompt_tokens": 23,
+        "completion_tokens": 16,
+        "total_tokens": 39
+      },
+      "finish_reason": "length",
+      "text": "<think>\nOkay, so I need to figure out what 17 times ",
+      "stream": true,
+      "first_text_ms": 224.16,
+      "shared_prefix_repeats": 0,
+      "prompt_group": "short"
+    },
+    {
+      "request_id": "req-a02d1c19a72d4e2c97f7c3c6a7698436",
+      "model": "Qwen/Qwen3-0.6B",
+      "prompt": "A neighborhood library plans a pilot for weekend opening. Draft a two-sentence\nsummary for the board that names the schedule, the budget limit, and how the pilot will be judged.\n\nThe branch currently closes at 5 p.m. on Friday and reopens Monday at 10 a.m. Its reading room\nhas 34 seats, and the meeting room has a separate entrance. The board received a petition from\nstudents who need a quiet place to study before exams. Parents also asked for Saturday hours\nbecause the weekday story session overlaps with work. Staff counted 44 visitors during an\ninformal Saturday book sale, but they did not record how long people stayed. The branch manager\nproposes opening the reading room and the front desk from 10 a.m. to 2 p.m. on six consecutive\nSaturdays in May and June. The meeting room will stay closed. Two staff members would cover each\nshift, and the branch would move an existing volunteer shift to Saturday. The board set a total\nspending limit of $1,800 for the full pilot, including extra staff hours and cleaning. Donations\nwill be tracked separately and are excluded from the spending calculation. The manager will count\nvisits using a clicker and ask departing visitors to fill in a one-question anonymous survey.\nThe board will judge the pilot on whether the average Saturday draws at least 30 visitors and\nwhether at least three quarters of survey respondents say the Saturday hours helped them. Staff\nwill present totals and explain missing survey responses at the July meeting. The board can\nextend the hours, change them, or stop the pilot after reviewing the report. Staff will post the\nschedule on the front door and the library website so visitors can check it before traveling.",
+      "max_tokens": 24,
+      "temperature": 0,
+      "client_latency_ms": 5835.116,
+      "usage": {
+        "prompt_tokens": 371,
+        "completion_tokens": 24,
+        "total_tokens": 395
+      },
+      "finish_reason": "length",
+      "text": "<think>\nOkay, let's tackle this query. The user wants a two-sentence summary for a library board about their",
+      "stream": true,
+      "first_text_ms": 1510.573,
+      "shared_prefix_repeats": 0,
+      "prompt_group": "long"
+    },
+    {
+      "request_id": "req-ddf6ac452ef5436c8f19b42177b969fc",
+      "model": "Qwen/Qwen3-0.6B",
+      "prompt": "Translate 'The train leaves at noon' into Spanish.",
+      "max_tokens": 20,
+      "temperature": 0,
+      "client_latency_ms": 4263.486,
+      "usage": {
+        "prompt_tokens": 19,
+        "completion_tokens": 20,
+        "total_tokens": 39
+      },
+      "finish_reason": "length",
+      "text": "<think>\nOkay, the user wants to translate \"The train leaves at noon\" into Spanish. Let",
+      "stream": true,
+      "first_text_ms": 464.399,
+      "shared_prefix_repeats": 0,
+      "prompt_group": "short"
+    },
+    {
+      "request_id": "req-8c2cccb58dc0489f8fb1337157a1c1a5",
+      "model": "Qwen/Qwen3-0.6B",
+      "prompt": "Write a polite one-sentence reminder to send an overdue invoice.",
+      "max_tokens": 24,
+      "temperature": 0,
+      "client_latency_ms": 5096.319,
+      "usage": {
+        "prompt_tokens": 21,
+        "completion_tokens": 24,
+        "total_tokens": 45
+      },
+      "finish_reason": "length",
+      "text": "<think>\nOkay, the user wants a polite one-sentence reminder to send an overdue invoice. Let me start by understanding",
+      "stream": true,
+      "first_text_ms": 733.106,
+      "shared_prefix_repeats": 0,
+      "prompt_group": "short"
+    },
+    {
+      "request_id": "req-8402f8feb4f140d0890ab72b90acb83a",
+      "model": "Qwen/Qwen3-0.6B",
+      "prompt": "Read these release notes and write a short update for customers explaining the\ndelay and what they should do now.\n\nThe reporting team planned to launch a new export format Friday at 11 a.m. The existing export\nwill remain available in both the dashboard and the API during the rollout. The new option adds\na column for each invoice's local time zone. Accounting teams have asked for this column since\ntheir month-end totals use local dates, while engineering stores timestamps in UTC. The change\ndoes not alter the invoice values or the account permissions. Product review finished on\nWednesday. On Thursday the QA team found that some files omit the time zone when a record has\nan older address field. The issue affected six of forty test records. Engineering reproduced\nthe problem with a copy of the test fixtures and narrowed it down to the way the exporter\nlooks up archived addresses. The fix is under review, and the next full test slot is Monday.\nA candidate must pass both the archived-address cases and the current export regression suite.\nThe release manager will pick a new launch time after QA signs off. Customer support is advised\nto keep sharing the existing CSV instructions and to avoid asking customers to change any\nsettings. Customers who already scheduled a Friday export can leave that schedule in place.\nThe rollout has no impact on billing schedules or reports previously downloaded. A status\nupdate will be posted Monday afternoon even if the tests still have outstanding failures.\nThe early access group will get a separate email after the release manager confirms the\nnew rollout window. Any report showing an incorrect invoice total should still be reported\nthrough the usual support channel.",
+      "max_tokens": 28,
+      "temperature": 0,
+      "client_latency_ms": 5167.305,
+      "usage": {
+        "prompt_tokens": 336,
+        "completion_tokens": 28,
+        "total_tokens": 364
+      },
+      "finish_reason": "length",
+      "text": "<think>\nOkay, let's tackle this query. The user wants a short update for customers explaining the delay and what to do now. The",
+      "stream": true,
+      "first_text_ms": 690.625,
+      "shared_prefix_repeats": 0,
+      "prompt_group": "long"
+    },
+    {
+      "request_id": "req-18b39034edfd4fef8d27a968c93185e4",
+      "model": "Qwen/Qwen3-0.6B",
+      "prompt": "Sort these numbers from smallest to largest: 9, -3, 7, 0, 2.",
+      "max_tokens": 20,
+      "temperature": 0,
+      "client_latency_ms": 3552.87,
+      "usage": {
+        "prompt_tokens": 31,
+        "completion_tokens": 20,
+        "total_tokens": 51
+      },
+      "finish_reason": "length",
+      "text": "<think>\nOkay, let's see. I need to sort these numbers from smallest to largest: ",
+      "stream": true,
+      "first_text_ms": 291.377,
+      "shared_prefix_repeats": 0,
+      "prompt_group": "short"
+    },
+    {
+      "request_id": "req-0213337b637d4342a572b8513b00913a",
+      "model": "Qwen/Qwen3-0.6B",
+      "prompt": "Read the following handover and give a compact answer naming the best test\nto run first, its owner, and how success will be measured.\n\nA cafe has two people working weekday mornings. It gets a line from 8 to 9, and the line\nusually reaches the door by 8:25. Most orders are drip coffee, but one in four includes\na breakfast sandwich. Each sandwich takes four minutes in the existing oven. The owner\nhas no money for new equipment this month and cannot add staff. This week, staff measured\nthe time from joining the line to paying at the till. The median was seven minutes,\nand 20 percent of customers took over ten minutes. The point of sale also shows that most\ncoffee-only orders take less than a minute to serve after payment. Priya suggests putting\nthe simple coffee orders in a separate numbered queue. Alex suggests preparing more\nsandwich ingredients the night before. The health inspector confirmed that ingredients\nmay be portioned ahead but must be stored separately at the existing temperature. The\nstore manager wants a test that can be reversed the same morning if it causes confusion.\nShe assigned Priya to use the existing numbered cards for a coffee-only pickup test on\nTuesday and asked Alex to record the same wait-time measurement used last week. On\nWednesday the team will return to the normal process to check whether foot traffic\nchanged. The test succeeds if the median wait falls below six minutes and the proportion\nwaiting more than ten minutes does not rise. Staff will also record orders that have\nto be remade. The ingredient preparation idea will be considered after the results of\nthis test, provided the logs show sandwich handoff is the main source of delay.",
+      "max_tokens": 24,
+      "temperature": 0,
+      "client_latency_ms": 3634.043,
+      "usage": {
+        "prompt_tokens": 358,
+        "completion_tokens": 24,
+        "total_tokens": 382
+      },
+      "finish_reason": "length",
+      "text": "<think>\nOkay, let's try to figure out the best test, owner, and success measurement for this cafe scenario.",
+      "stream": true,
+      "first_text_ms": 741.135,
+      "shared_prefix_repeats": 0,
+      "prompt_group": "long"
+    },
+    {
+      "request_id": "req-9bddd2b47c324bb685f16437ccc6a380",
+      "model": "Qwen/Qwen3-0.6B",
+      "prompt": "Explain what a cache hit is in one sentence.",
+      "max_tokens": 24,
+      "temperature": 0,
+      "client_latency_ms": 2978.037,
+      "usage": {
+        "prompt_tokens": 19,
+        "completion_tokens": 24,
+        "total_tokens": 43
+      },
+      "finish_reason": "length",
+      "text": "<think>\nOkay, the user wants a one-sentence explanation of what a cache hit is. Let me start by recalling",
+      "stream": true,
+      "first_text_ms": 235.319,
+      "shared_prefix_repeats": 0,
+      "prompt_group": "short"
+    }
+  ]
+}

@@ -10,24 +10,25 @@ remains available as a reference.
 
 - Python 3.9 or later
 
-## Start v1 on an Apple M1
+## Start on an Apple M1
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[runtime]"
 inferix serve --device mps --dtype float16 --model-impl native \
-  --batch-size 4 --kv-cache paged --kv-gather copy
+  --batch-size 4 --kv-cache paged
 ```
 
 Open [the playground](http://127.0.0.1:8000/). The first generation loads the
 checkpoint and downloads it if it is missing from the model cache. You can
 start with a short prompt to warm up the model before the demo.
 
-This setup uses the native model, batches up to four requests, and uses copy
-gather for paged KV. Prefix caching, chunked prefill, and speculative decoding
-are optional and can be tested separately using the recipes below. CUDA Graph
-replay is experimental and requires an NVIDIA GPU for verification.
+This setup uses the native model, batches up to four requests, and selects
+direct KV attention when PyTorch supports Metal shaders. Add
+`--kv-attention dense --kv-gather copy` to select copy gather explicitly.
+Prefix caching, chunked prefill, and speculative decoding are optional. CUDA
+Graph replay is experimental and requires an NVIDIA GPU for verification.
 
 ```bash
 curl http://127.0.0.1:8000/health
@@ -325,6 +326,13 @@ for a slow functional test.
 
 ### Compare chunked prefill on Apple Silicon
 
+Add `--prefill-chunk-size 128 --mixed-prefill` to the M1 launch command to put
+prompt chunks and active generation tokens in one model forward pass. The
+shared pass runs projections and the feed-forward network across the packed
+tokens. Each request still attends to its own history. Check
+`chunked_prefill.mixed_steps` in `/v1/metrics` to see how often the two kinds of
+work ran together. This mode requires speculation and CUDA Graphs to be off.
+
 Chunked prefill is opt-in for the native paged backend. The worker rotates
 unfinished prompts through a token-limited prefill step, then gives active
 requests a decode step. These are separate model calls. Intermediate chunks
@@ -350,6 +358,21 @@ The driver makes every third prompt long and reports first-text latency
 separately for the long and short groups. Compare both groups alongside
 aggregate output throughput. `/v1/metrics` reports the largest observed chunk
 and how often decode ran while a prefill was still unfinished.
+
+### Requeue requests under KV memory pressure
+
+Add `--kv-capacity-pages 30` to the native paged M1 launch command to cap the KV
+pool at 30 pages. When an upcoming write would exceed the budget, Inferix
+pauses newer work, releases its KV pages, and lets older work proceed. It
+rebuilds the paused request's cache from its prompt and the tokens already
+generated, then continues the same HTTP response. The Stop button also cancels
+paused requests.
+
+Each page holds 16 tokens. Set the budget high enough for the largest single
+prompt plus its requested output. The limit controls KV pages, and model weights
+and temporary GPU buffers have their own memory costs. This mode requires native
+paged KV with speculative decoding and CUDA Graphs off. The `kv_pressure`
+section of `/v1/metrics` shows pauses, resumptions, and replay work.
 
 ### Native Qwen3 forward pass
 

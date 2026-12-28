@@ -80,6 +80,13 @@ class PrefixCache:
         self.pool.release([entry.page])
         self.evictions += 1
 
+    def make_room(self, pages: int) -> None:
+        """Evict retained prefixes as needed to make space for live requests."""
+        if self.entries and pages > self.pool.available_pages:
+            while self.entries and pages > self.pool.available_pages:
+                self._evict_leaf()
+            self._publish()
+
     def close(self) -> None:
         self.pool.release([entry.page for entry in self.entries.values()])
         self.entries.clear()

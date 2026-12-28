@@ -1,0 +1,159 @@
+{
+  "model": "Qwen/Qwen3-0.6B",
+  "model_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "device": "mps",
+  "dtype": "torch.float16",
+  "torch": "2.8.0",
+  "transformers": "4.57.6",
+  "mode": "sweep",
+  "model_impl": "native",
+  "result": {
+    "batch_size": 4,
+    "output_tokens_per_request": 4,
+    "requests": 4,
+    "workload": "random",
+    "sweep": [
+      {
+        "prompt_lengths": [
+          33,
+          24,
+          16,
+          8
+        ],
+        "modes": {
+          "paged": {
+            "median_tokens_s": 14.405455894995292,
+            "runs": [
+              {
+                "wall_ms": 1110.690291000001,
+                "output_tokens": 16,
+                "tokens_s": 14.405455894995292
+              }
+            ],
+            "profile_runs": [
+              {
+                "wall_ms": 1116.3027910000008,
+                "output_tokens": 16,
+                "tokens_s": 14.333028752590469,
+                "prefill_ms": 428.18766599999947,
+                "decode_ms": 687.5704170000016,
+                "kv_pack_ms": 54.07666699999858,
+                "kv_writeback_ms": 8.837084000001383,
+                "kv_writeback_bytes": 917504,
+                "kv_writeback_steps": 5,
+                "generated_token_ids": [
+                  [
+                    4183,
+                    387,
+                    1483,
+                    369
+                  ],
+                  [
+                    315,
+                    279,
+                    1899,
+                    11
+                  ],
+                  [
+                    271,
+                    32313,
+                    11,
+                    1077
+                  ],
+                  [
+                    108,
+                    198,
+                    262,
+                    330
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1220110080,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 6,
+                  "live_pages": 0,
+                  "peak_live_pages": 6,
+                  "reserved_bytes": 11010048
+                }
+              }
+            ],
+            "median_profile_ms": {
+              "prefill_ms": 428.18766599999947,
+              "decode_ms": 687.5704170000016,
+              "kv_pack_ms": 54.07666699999858,
+              "kv_writeback_ms": 8.837084000001383
+            }
+          },
+          "paged_metal_direct": {
+            "median_tokens_s": 16.213521260583178,
+            "runs": [
+              {
+                "wall_ms": 986.8306670000013,
+                "output_tokens": 16,
+                "tokens_s": 16.213521260583178
+              }
+            ],
+            "profile_runs": [
+              {
+                "wall_ms": 947.9046249999997,
+                "output_tokens": 16,
+                "tokens_s": 16.879335302325387,
+                "prefill_ms": 428.36416600000325,
+                "decode_ms": 519.0534170000003,
+                "kv_pack_ms": 0.0,
+                "kv_writeback_ms": 5.074043000000472,
+                "kv_writeback_bytes": 917504,
+                "kv_writeback_steps": 5,
+                "generated_token_ids": [
+                  [
+                    4183,
+                    387,
+                    1483,
+                    369
+                  ],
+                  [
+                    315,
+                    279,
+                    1899,
+                    11
+                  ],
+                  [
+                    271,
+                    32313,
+                    11,
+                    1077
+                  ],
+                  [
+                    108,
+                    198,
+                    262,
+                    330
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1213312256,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 8,
+                  "live_pages": 0,
+                  "peak_live_pages": 6,
+                  "reserved_bytes": 14794752
+                }
+              }
+            ],
+            "median_profile_ms": {
+              "prefill_ms": 428.36416600000325,
+              "decode_ms": 519.0534170000003,
+              "kv_pack_ms": 0.0,
+              "kv_writeback_ms": 5.074043000000472
+            },
+            "exact_requests_per_profile": [
+              4
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

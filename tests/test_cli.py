@@ -7,6 +7,7 @@ def test_serve_defaults() -> None:
     assert args.host == "127.0.0.1"
     assert args.port == 8000
     assert args.model_id == "Qwen/Qwen3-0.6B"
+    assert args.kv_attention == "auto"
 
 
 def test_generate_parses_sampling_options() -> None:

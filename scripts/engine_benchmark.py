@@ -35,10 +35,10 @@ class TopTwo(LogitsProcessor):
 
 class InstrumentedRuntime(BatchedRuntime):
     def __init__(self, reference, batch_size, queue_size, *, paged, indexed_gather=False,
-                 speculate=0):
+                 speculate=0, direct_attention=False):
         super().__init__(
             reference.config, batch_size, queue_size, paged=paged, indexed_gather=indexed_gather,
-            speculate=speculate,
+            speculate=speculate, direct_attention=direct_attention,
         )
         self._model = reference._model
         self._tokenizer = reference._tokenizer
@@ -268,7 +268,7 @@ def verify_baseline(baseline, metadata, args):
 def benchmark(reference, args, baseline):
     import torch
 
-    paired = args.compare_gathers or args.compare_speculation
+    paired = args.compare_gathers or args.compare_speculation or args.compare_direct_attention
     arms = (("paged", True),) if paired else (("dense", False), ("paged", True))
     runtimes = {
         name: InstrumentedRuntime(reference, args.batch_size, args.requests, paged=paged)
@@ -277,6 +277,10 @@ def benchmark(reference, args, baseline):
     if args.compare_gathers:
         runtimes["paged_indexed"] = InstrumentedRuntime(
             reference, args.batch_size, args.requests, paged=True, indexed_gather=True
+        )
+    if args.compare_direct_attention:
+        runtimes["paged_metal_direct"] = InstrumentedRuntime(
+            reference, args.batch_size, args.requests, paged=True, direct_attention=True
         )
     if args.compare_speculation:
         runtimes["paged_speculative"] = InstrumentedRuntime(
@@ -345,13 +349,14 @@ def benchmark(reference, args, baseline):
                 }
                 if name == "paged_indexed":
                     modes[name]["gather_implementation"] = "per_layer_index_select"
-                if name == "paged_speculative":
-                    modes[name]["draft_tokens"] = args.draft_tokens
+                if name in {"paged_speculative", "paged_metal_direct"}:
+                    if name == "paged_speculative":
+                        modes[name]["draft_tokens"] = args.draft_tokens
                     modes[name]["exact_requests_per_profile"] = [
                         sum(a == b for a, b in zip(
-                            eager["generated_token_ids"], spec["generated_token_ids"]
+                            eager["generated_token_ids"], candidate["generated_token_ids"]
                         ))
-                        for eager, spec in zip(profiles["paged"], profiles[name])
+                        for eager, candidate in zip(profiles["paged"], profiles[name])
                     ]
                 if baseline is not None:
                     prior_modes = baseline["result"]["sweep"][point]["modes"]
@@ -367,9 +372,15 @@ def benchmark(reference, args, baseline):
                 gather = mode["median_profile_ms"]["kv_pack_ms"]
                 prior = mode.get("change_vs_baseline_pct")
                 delta = f", {prior:+.1f}% vs saved baseline" if prior is not None else ""
+                parity_counts = mode.get("exact_requests_per_profile")
+                parity_note = (
+                    f", {sum(parity_counts)}/{args.requests * len(parity_counts)} exact replies"
+                    if parity_counts is not None else ""
+                )
                 print(
                     f"  {name}: {mode['median_tokens_s']:.2f} output tokens/s{delta}, "
-                    f"{gather:.1f} ms gather, {writeback:.1f} ms writeback", flush=True,
+                    f"{gather:.1f} ms gather, {writeback:.1f} ms writeback{parity_note}",
+                    flush=True,
                 )
     finally:
         reference._model.generation_config.eos_token_id = original_eos
@@ -400,6 +411,9 @@ def main():
     sweep.add_argument("--baseline", type=Path, help="Compare with a saved engine sweep JSON.")
     comparison = sweep.add_mutually_exclusive_group()
     comparison.add_argument("--compare-gathers", action="store_true", help="Compare KV gather.")
+    comparison.add_argument(
+        "--compare-direct-attention", action="store_true", help="Compare native Metal direct KV.",
+    )
     comparison.add_argument("--compare-speculation", action="store_true", help="Compare lookup.")
     sweep.add_argument("--draft-tokens", type=int, choices=range(1, 5), default=3)
     sweep.add_argument("--workload", choices=("random", "repeated"), default="random")
@@ -416,7 +430,13 @@ def main():
         parser.error("Use positive lengths/repeats, >=2 output tokens and at least one full batch")
     if args.output and args.output.exists():
         parser.error("Output already exists. Choose a new path.")
-    runtime = QwenRuntime(ModelConfig(model_id=args.model_id, device=args.device, dtype=args.dtype))
+    direct = args.mode == "sweep" and args.compare_direct_attention
+    if direct and (args.device != "mps" or args.dtype not in {"auto", "float16"} or args.baseline):
+        parser.error("Direct attention comparison requires FP16 MPS and a same-run baseline")
+    runtime = QwenRuntime(ModelConfig(
+        model_id=args.model_id, device=args.device, dtype=args.dtype,
+        model_impl="native" if direct else "transformers",
+    ))
     runtime.load()
     report = {
         "model": args.model_id,
@@ -427,6 +447,8 @@ def main():
         "transformers": transformers.__version__,
         "mode": args.mode,
     }
+    if direct:
+        report["model_impl"] = "native"
     baseline = None
     if args.mode == "sweep" and args.baseline:
         try:

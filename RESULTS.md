@@ -70,7 +70,7 @@ the writeback sweep as a historical baseline.
 At 512 tokens, indexed gather took **9% less time**, but generation throughput
 fell **42%** versus the copy path in the same run. A second experiment gathered
 all layers at once. It slowed the 128-token case, and the 512-token run was stopped
-after nine minutes without a result. **Copy gather remains the default.**
+after nine minutes without a result. Copy gather was the default for this test.
 
 Report: `engine-gather-mps.json` (completed per-layer sweep).
 
@@ -231,6 +231,141 @@ With Metal enabled, **42 tests passed**. The CUDA Graph replay test skipped
 because this machine has no NVIDIA GPU.
 
 Report: `v1-m1-demo.jsonl`.
+
+## Direct KV attention on the M1
+
+The prototype reads cached keys and values directly from their pages during
+single-token decode using a Metal shader. New keys and values still get written
+back to the pages. Prompt processing uses the existing attention path.
+
+The engine benchmark compared the current copy gather baseline with direct
+attention on the same 8 GB M1, using native Qwen3-0.6B in FP16. Each workload
+used four requests with unequal, seeded synthetic prompt lengths and eight greedy
+output tokens per request. Prefix caching, chunked prefill, and speculation were
+off. Both modes warmed up before three alternating timed runs and three
+separate profiled runs per workload through 512 prompt tokens. At 1,024 tokens,
+each mode had one timed run and one profiled run after warm-up. Throughput
+includes prompt processing and generation, with the engine called directly.
+
+| Maximum prompt length | Copy gather | Direct KV attention | Throughput change | Exact replies |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 tokens | 18.39 tok/s | 21.45 tok/s | +17% | 12/12 |
+| 128 tokens | 13.88 tok/s | 17.43 tok/s | +26% | 12/12 |
+| 512 tokens | 7.10 tok/s | 9.75 tok/s | +37% | 12/12 |
+| 1,024 tokens (one pair) | 0.97 tok/s | 1.44 tok/s | +48% | 4/4 |
+
+At 512 prompt tokens, copy gather took a median **601 ms** per profiled run.
+Direct attention removed that step, and median decode time fell from **2.71 s
+to 1.28 s**. Exact replies were checked by comparing generated token IDs in
+the profiled runs. The 1,024-token run also showed a large difference in prompt
+processing time between the two modes, so its throughput is a preliminary
+measurement. Copy gather was still the default during this benchmark.
+
+On the M1, **43 tests passed** and the CUDA-only replay test skipped. A real
+checkpoint smoke test also returned the same reply over JSON and streaming HTTP
+with direct decode, chunked prefill, and prefix caching enabled.
+
+Reports: `metrics/engine-direct-attention-mps.json` and
+`metrics/engine-direct-attention-1024-mps.json`.
+
+To reproduce the comparison on Metal with the checkpoint already cached:
+
+```bash
+HF_HUB_OFFLINE=1 python scripts/engine_benchmark.py \
+  --device mps --batch-size 4 --output metrics/direct-attention-rerun.json \
+  sweep --compare-direct-attention --prompt-lengths 32 128 512 \
+  --requests 4 --output-tokens 8 --repeats 3
+```
+
+For the 1,024-token check, use `--prompt-lengths 1024 --repeats 1` and a new
+output filename.
+
+To try it in the playground, add `--kv-attention metal-direct` to the recommended
+M1 server command with native Qwen3 and paged KV.
+
+## Direct KV attention with real HTTP prompts on the M1
+
+Both modes ran native Qwen3-0.6B in FP16 with four server batch slots. The
+client used streaming HTTP with either one or four requests in flight. Each run
+used five short prompts (19–31 input tokens) and three document questions
+(336–371 input tokens), with greedy decoding and output caps of 16–28 tokens.
+Prefix caching, chunked prefill, and speculation were off. Each mode ran twice
+at each concurrency in a fresh server, with warm-up excluded and the order
+reversed in the second round.
+
+| Metric | 1 in flight, copy | 1 in flight, direct | 4 in flight, copy | 4 in flight, direct |
+| --- | ---: | ---: | ---: | ---: |
+| Median throughput | 8.77 tok/s | **12.13 tok/s (+38%)** | 11.96 tok/s | **21.53 tok/s (+80%)** |
+| Median time to first text, short | 238 ms | 226 ms | 441 ms | 285 ms |
+| Median time to first text, long | 720 ms | 623 ms | 838 ms | 716 ms |
+| Median time to finish | 2.14 s | 1.72 s | 6.76 s | 3.83 s |
+| Peak sampled PyTorch MPS tensor allocation | 1.21 GiB | 1.19 GiB | 1.65 GiB | 1.27 GiB |
+| Peak sampled Metal driver allocation | 2.36 GiB | 2.26 GiB | 2.00 GiB | 2.23 GiB |
+
+All **32 paired HTTP replies** matched on streamed text, token counts, and
+finish reason. Each run generated 180 output tokens and returned to zero live
+KV pages. Direct KV improved throughput and first-text latency at both
+concurrency levels. With four in flight, PyTorch allocated less tensor memory
+while the Metal driver allocated more overall. Memory was sampled every 50 ms
+and reports the highest sampled value across both runs. Latency medians pool
+requests across the two runs. The run length was eight requests per server.
+Copy gather was still the default during this benchmark.
+
+The benchmark runner and eight raw reports are in [metrics/direct-kv-real-mps/](metrics/direct-kv-real-mps/).
+
+## Shared prefill and decode forward passes on the M1
+
+Native FP16 Qwen3 on the M1 now selects direct KV attention automatically
+when the Metal shader API is available. Use `--kv-attention dense --kv-gather
+copy` to select copy gather.
+
+Both benchmark modes used direct KV, 128-token prompt chunks, four concurrent
+HTTP streams, and the same eight real prompts from the previous benchmark.
+Each mode ran twice with the order reversed in the second round. The only
+change was `--mixed-prefill`, which packs prompt chunks and decode tokens
+into one model forward pass. Attention keeps each request's history separate.
+
+| Metric | Separate passes | Shared pass |
+| --- | ---: | ---: |
+| Median throughput | 20.76 tok/s | **24.87 tok/s (+20%)** |
+| Median time to first text, short prompts | 589 ms | 734 ms |
+| Median time to first text, long prompts | 1,361 ms | 1,060 ms |
+| Median time to finish | 3.87 s | 3.18 s |
+| Peak sampled PyTorch MPS tensor allocation | 1.26 GiB | 1.37 GiB |
+| Peak sampled Metal driver allocation | 2.25 GiB | 2.26 GiB |
+
+All **16 paired replies** matched on streamed text, token counts, and finish
+reason. Each mixed run recorded **14 shared forward passes**, and every run
+finished with zero live KV pages. Mixed batching stays opt-in because short
+replies started later in this workload.
+
+The benchmark runner and four raw reports are in [metrics/mixed-prefill-mps/](metrics/mixed-prefill-mps/).
+
+## Pausing and resuming under KV pressure on the M1
+
+Both modes served the same eight real prompts over streaming HTTP at
+concurrency four, using native FP16 Qwen3-0.6B, direct KV, and mixed batches
+with 128-token chunks. Each mode ran twice, reversing order in the second
+round. The constrained arm used `--kv-capacity-pages 30`; the control used
+the stock lazily allocated pool. Prefix caching and speculation were off.
+
+| Metric | Stock pool | 30-page pool |
+| --- | ---: | ---: |
+| Peak live KV pages | 66 | 30 |
+| Peak reserved KV storage | 126.1 MiB | 52.6 MiB |
+| Median throughput | 21.08 tok/s | 17.82 tok/s (−15%) |
+| Median time to first text, short prompts | 448 ms | 1,431 ms |
+| Median time to first text, long prompts | 1,191 ms | 2,245 ms |
+
+The smaller pool used **58% less reserved KV storage**. Across its two runs,
+the engine paused and resumed four requests, two of which had already
+begun generating. It rebuilt 766 tokens of cache state. All **16 paired
+replies** matched on streamed text, token counts, and finish reason. Every
+run ended with zero live pages and zero failed requests. The tighter budget
+traded speed and response start time for a smaller KV pool. Stock sizing
+remains the default.
+
+The benchmark runner and four raw reports are in [metrics/kv-pressure-mps/](metrics/kv-pressure-mps/).
 
 ## How to record the next result
 

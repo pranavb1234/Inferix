@@ -80,6 +80,8 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        if active_config.kv_attention == "metal-direct" and active_config.batch_size < 2:
+            raise ValueError("Direct attention requires a batch size of at least 2")
         if active_config.model_impl == "native" and active_config.batch_size < 2:
             raise ValueError("Native Qwen3 requires a batch size of at least 2")
         if active_config.cuda_graphs:
@@ -93,10 +95,16 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
                 active_config.queue_size,
                 paged=active_config.kv_cache == "paged",
                 indexed_gather=active_config.kv_gather == "indexed",
+                direct_attention=(
+                    None if active_config.kv_attention == "auto"
+                    else active_config.kv_attention == "metal-direct"
+                ),
                 speculate=active_config.speculate,
                 cuda_graphs=active_config.cuda_graphs,
                 prefix_cache_pages=active_config.prefix_cache_pages,
                 prefill_chunk_size=active_config.prefill_chunk_size,
+                mixed_prefill=active_config.mixed_prefill,
+                kv_capacity_pages=active_config.kv_capacity_pages,
             )
             app.state.runtime = batched
             try:
@@ -243,6 +251,8 @@ def create_app(config: Optional[ServerConfig] = None, runtime: Optional[Any] = N
         if isinstance(backend, BatchedRuntime):
             if backend.page_pool is not None:
                 metrics["kv_cache"] = backend.page_pool.stats()
+            if backend.kv_capacity_pages:
+                metrics["kv_pressure"] = backend.kv_pressure_stats.copy()
             if backend.cuda_decode is not None:
                 metrics["cuda_graphs"] = backend.cuda_decode.stats()
             if backend.speculate:

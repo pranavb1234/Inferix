@@ -67,7 +67,7 @@ class PagePool:
 
     def pack_layer(self, tables: list[list[int]], lengths: list[int], layer: int) -> tuple:
         """Gather live tokens into left-padded tensors for the stock attention path."""
-        example = self._pages[tables[0][0]]
+        example = self._page(tables[0][0])
         width = max(lengths)
         shape = (len(tables), 2, example.shape[2], width, example.shape[-1])
         packed = example.new_zeros(shape)
@@ -76,7 +76,7 @@ class PagePool:
             for page in table:
                 count = min(length, self.page_size)
                 packed[row, :, :, offset : offset + count, :].copy_(
-                    self._pages[page][layer, :, :, :count, :]
+                    self._page(page)[layer, :, :, :count, :]
                 )
                 offset += count
                 length -= count
@@ -103,6 +103,11 @@ class PagePool:
                 else:
                     self._extra_owners[page] = owners - 1
             table.clear()
+
+    @property
+    def available_pages(self) -> int:
+        with self._lock:
+            return self.capacity - self._allocated + len(self._free)
 
     def stats(self) -> dict[str, int]:
         with self._lock:
@@ -168,3 +173,21 @@ class IndexedPagePool(PagePool):
         if stats["reserved_pages"]:
             stats["reserved_bytes"] += self._page_bytes // self.page_size
         return stats
+
+
+class MetalPagePool(IndexedPagePool):
+    """Use a slab for direct Metal decode and copy gather for prefill."""
+
+    pack_layers = PagePool.pack_layers
+
+    def __init__(self, page_size: int, capacity: int) -> None:
+        if page_size != 16:
+            raise ValueError("Direct Metal attention requires 16-token pages")
+        super().__init__(page_size, capacity)
+
+    def decode_cache(self, tables, lengths, config):
+        from inferix.metal_attention import MetalPagedDecode
+
+        return MetalPagedDecode(
+            self._slab, tables, lengths, config.num_attention_heads, config.num_key_value_heads,
+        )

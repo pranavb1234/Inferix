@@ -1,0 +1,191 @@
+{
+  "model": "Qwen/Qwen3-0.6B",
+  "model_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "device": "mps",
+  "dtype": "torch.float16",
+  "torch": "2.8.0",
+  "transformers": "4.57.6",
+  "mode": "sweep",
+  "model_impl": "native",
+  "result": {
+    "batch_size": 4,
+    "output_tokens_per_request": 8,
+    "requests": 4,
+    "workload": "random",
+    "sweep": [
+      {
+        "prompt_lengths": [
+          1024,
+          768,
+          512,
+          256
+        ],
+        "modes": {
+          "paged": {
+            "median_tokens_s": 0.967876907704149,
+            "runs": [
+              {
+                "wall_ms": 33062.055459,
+                "output_tokens": 32,
+                "tokens_s": 0.967876907704149
+              }
+            ],
+            "profile_runs": [
+              {
+                "wall_ms": 18485.68495900001,
+                "output_tokens": 32,
+                "tokens_s": 1.731069206847018,
+                "prefill_ms": 7624.104291999984,
+                "decode_ms": 10854.583457000004,
+                "kv_pack_ms": 7256.82196000001,
+                "kv_writeback_ms": 50.95762300000217,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    252,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198
+                  ],
+                  [
+                    19878,
+                    13,
+                    220,
+                    54060,
+                    151645,
+                    198,
+                    151644,
+                    198
+                  ],
+                  [
+                    13,
+                    151645,
+                    151645,
+                    151645,
+                    151645,
+                    151645,
+                    151645,
+                    151645
+                  ],
+                  [
+                    220,
+                    17,
+                    15,
+                    17,
+                    18,
+                    126216,
+                    220,
+                    16
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 3156986112,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 164,
+                  "live_pages": 0,
+                  "peak_live_pages": 164,
+                  "reserved_bytes": 300941312
+                }
+              }
+            ],
+            "median_profile_ms": {
+              "prefill_ms": 7624.104291999984,
+              "decode_ms": 10854.583457000004,
+              "kv_pack_ms": 7256.82196000001,
+              "kv_writeback_ms": 50.95762300000217
+            }
+          },
+          "paged_metal_direct": {
+            "median_tokens_s": 1.4371391678975443,
+            "runs": [
+              {
+                "wall_ms": 22266.458750000005,
+                "output_tokens": 32,
+                "tokens_s": 1.4371391678975443
+              }
+            ],
+            "profile_runs": [
+              {
+                "wall_ms": 5750.686707999989,
+                "output_tokens": 32,
+                "tokens_s": 5.5645528307921275,
+                "prefill_ms": 4447.874208000001,
+                "decode_ms": 1300.2621659999818,
+                "kv_pack_ms": 0.0,
+                "kv_writeback_ms": 14.991581000032284,
+                "kv_writeback_bytes": 2752512,
+                "kv_writeback_steps": 9,
+                "generated_token_ids": [
+                  [
+                    252,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198,
+                    198
+                  ],
+                  [
+                    19878,
+                    13,
+                    220,
+                    54060,
+                    151645,
+                    198,
+                    151644,
+                    198
+                  ],
+                  [
+                    13,
+                    151645,
+                    151645,
+                    151645,
+                    151645,
+                    151645,
+                    151645,
+                    151645
+                  ],
+                  [
+                    220,
+                    17,
+                    15,
+                    17,
+                    18,
+                    126216,
+                    220,
+                    16
+                  ]
+                ],
+                "mps_observed_allocated_bytes": 1566535936,
+                "page_pool": {
+                  "page_size_tokens": 16,
+                  "capacity_pages": 1024,
+                  "reserved_pages": 175,
+                  "live_pages": 0,
+                  "peak_live_pages": 164,
+                  "reserved_bytes": 321241088
+                }
+              }
+            ],
+            "median_profile_ms": {
+              "prefill_ms": 4447.874208000001,
+              "decode_ms": 1300.2621659999818,
+              "kv_pack_ms": 0.0,
+              "kv_writeback_ms": 14.991581000032284
+            },
+            "exact_requests_per_profile": [
+              4
+            ]
+          }
+        }
+      }
+    ]
+  }
+}
