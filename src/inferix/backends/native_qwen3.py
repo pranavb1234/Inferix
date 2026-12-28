@@ -1,4 +1,4 @@
-"""Inference-only Qwen3 model math implemented with PyTorch primitives."""
+"""Implements Qwen3 in PyTorch and loads weights from safetensors."""
 
 import json
 from pathlib import Path
@@ -9,7 +9,7 @@ from torch import nn
 from torch.nn import functional as F
 from transformers import DynamicCache
 
-from inferix.metal_attention import MetalPagedDecode
+from inferix.backends.metal_attention import MetalPagedDecode
 
 
 class RMSNorm(nn.Module):

@@ -1,10 +1,10 @@
-"""An LRU of complete prompt KV pages, keyed by exact token prefixes."""
+"""Reuses complete prompt pages through an LRU prefix cache."""
 
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Optional
 
-from inferix.paged_cache import PagePool
+from inferix.cache.paged_cache import PagePool
 
 BlockKey = tuple[int, tuple[int, ...]]
 

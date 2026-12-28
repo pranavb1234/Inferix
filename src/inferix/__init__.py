@@ -1,4 +1,4 @@
-"""Inferix: a compact inference engine for Qwen models."""
+"""Exposes the Inferix package version."""
 
 __version__ = "1.0.0"
 

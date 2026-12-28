@@ -1,4 +1,4 @@
-from inferix.lifecycle import RequestRegistry, RequestStatus
+from inferix.server.lifecycle import RequestRegistry, RequestStatus
 
 
 def test_registry_tracks_completion_metrics() -> None:

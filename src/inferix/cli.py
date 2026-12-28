@@ -1,4 +1,4 @@
-"""Command-line interface for Inferix."""
+"""Parses CLI flags and launches the HTTP server or one-shot generation."""
 
 import argparse
 from collections.abc import Sequence
@@ -6,10 +6,10 @@ from typing import Optional
 
 import uvicorn
 
-from inferix.app import create_app
-from inferix.batching import MAX_CONTEXT, PAGE_SIZE
 from inferix.config import ModelConfig, ServerConfig
-from inferix.runtime import GenerationRequest, QwenRuntime
+from inferix.engine.batching import MAX_CONTEXT, PAGE_SIZE
+from inferix.engine.runtime import GenerationRequest, QwenRuntime
+from inferix.server.app import create_app
 
 
 def build_parser() -> argparse.ArgumentParser:

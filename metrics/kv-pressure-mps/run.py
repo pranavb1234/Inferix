@@ -4,7 +4,7 @@ import importlib.util
 from dataclasses import replace
 from pathlib import Path
 
-from inferix.paged_cache import MetalPagePool
+from inferix.cache.paged_cache import MetalPagePool
 
 path = Path(__file__).resolve().parents[1] / "direct-kv-real-mps" / "run.py"
 spec = importlib.util.spec_from_file_location("real_http", path)

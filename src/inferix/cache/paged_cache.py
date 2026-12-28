@@ -1,4 +1,4 @@
-"""A bounded pool of reusable KV pages, owned by the inference worker."""
+"""Allocates, shares, and gathers reusable KV pages for active requests."""
 
 from threading import Lock
 from typing import Any, Optional
@@ -186,7 +186,7 @@ class MetalPagePool(IndexedPagePool):
         super().__init__(page_size, capacity)
 
     def decode_cache(self, tables, lengths, config):
-        from inferix.metal_attention import MetalPagedDecode
+        from inferix.backends.metal_attention import MetalPagedDecode
 
         return MetalPagedDecode(
             self._slab, tables, lengths, config.num_attention_heads, config.num_key_value_heads,

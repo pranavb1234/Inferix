@@ -1,6 +1,6 @@
 import pytest
 
-from inferix.cuda_decode import CudaDecode, DecodeBuffers
+from inferix.backends.cuda_decode import CudaDecode, DecodeBuffers
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"])

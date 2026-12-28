@@ -1,8 +1,8 @@
 from fastapi.testclient import TestClient
 
-from inferix.app import create_app
 from inferix.config import ServerConfig
-from inferix.runtime import GenerationResult
+from inferix.engine.runtime import GenerationResult
+from inferix.server.app import create_app
 
 
 class FakeRuntime:

@@ -1,4 +1,4 @@
-"""Fixed-shape CUDA Graph replay for a single Qwen3 decode step."""
+"""Captures and replays fixed-shape Qwen3 decode steps with CUDA Graphs."""
 
 import logging
 from typing import Any

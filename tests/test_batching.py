@@ -3,9 +3,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from inferix.batching import BatchedRuntime, Sequence
 from inferix.config import ModelConfig
-from inferix.runtime import GenerationRequest
+from inferix.engine.batching import BatchedRuntime, Sequence
+from inferix.engine.runtime import GenerationRequest
 
 
 @pytest.mark.parametrize(

@@ -4,7 +4,7 @@ import pytest
 def test_native_qwen3_loads_sharded_weights_and_matches_cached_logits(tmp_path):
     torch = pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers")
-    from inferix.native_qwen3 import load_native_qwen3
+    from inferix.backends.native_qwen3 import load_native_qwen3
 
     config = transformers.Qwen3Config(
         vocab_size=32,

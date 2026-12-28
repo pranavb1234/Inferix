@@ -1,3 +1,5 @@
+// Sends chat requests, renders streamed replies, and handles Stop.
+
 "use strict";
 
 const get = (id) => document.getElementById(id);

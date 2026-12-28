@@ -3,9 +3,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from inferix.batching import BatchedRuntime
 from inferix.config import ModelConfig
-from inferix.runtime import GenerationRequest
+from inferix.engine.batching import BatchedRuntime
+from inferix.engine.runtime import GenerationRequest
 
 
 @pytest.mark.parametrize("cancel_paused", [False, True])
@@ -17,7 +17,7 @@ def test_pressure_requeues_started_request_without_repeating_output(cancel_pause
         not torch.backends.mps.is_available() or not hasattr(torch.mps, "compile_shader")
     ):
         pytest.skip("Metal shader compilation unavailable")
-    from inferix.native_qwen3 import NativeQwen3
+    from inferix.backends.native_qwen3 import NativeQwen3
 
     cfg = transformers.Qwen3Config(
         vocab_size=48, hidden_size=16, intermediate_size=24, num_hidden_layers=1,

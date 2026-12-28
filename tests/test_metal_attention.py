@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from inferix.paged_cache import MetalPagePool
+from inferix.cache.paged_cache import MetalPagePool
 
 
 def test_metal_attention_matches_dense_with_unequal_fragmented_pages():

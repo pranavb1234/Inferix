@@ -9,7 +9,7 @@ from pathlib import Path
 import torch
 
 from inferix.config import ModelConfig
-from inferix.runtime import QwenRuntime
+from inferix.engine.runtime import QwenRuntime
 
 
 def cases(tokenizer):

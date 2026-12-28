@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from inferix.paged_cache import IndexedPagePool, PagePool
+from inferix.cache.paged_cache import IndexedPagePool, PagePool
 
 
 def test_indexed_gather_matches_copy_after_growth_and_reuse():

@@ -11,9 +11,9 @@ from time import perf_counter
 from benchmark_prompts import PROMPTS
 from transformers import LogitsProcessor
 
-from inferix.batching import MAX_CONTEXT, BatchedRuntime
 from inferix.config import ModelConfig
-from inferix.runtime import GenerationRequest, QwenRuntime
+from inferix.engine.batching import MAX_CONTEXT, BatchedRuntime
+from inferix.engine.runtime import GenerationRequest, QwenRuntime
 
 PHASES = ("prefill_ms", "decode_ms", "kv_pack_ms", "kv_writeback_ms")
 

@@ -3,11 +3,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from inferix.batching import BatchedRuntime, Sequence
+from inferix.cache.paged_cache import PagePool
+from inferix.cache.prefix_cache import PrefixCache
 from inferix.config import ModelConfig
-from inferix.paged_cache import PagePool
-from inferix.prefix_cache import PrefixCache
-from inferix.runtime import GenerationRequest
+from inferix.engine.batching import BatchedRuntime, Sequence
+from inferix.engine.runtime import GenerationRequest
 
 
 def test_retained_pages_survive_eviction_while_borrowed():
@@ -46,7 +46,7 @@ def test_cached_native_prefill_only_runs_suffix_and_preserves_output(device):
     transformers = pytest.importorskip("transformers")
     if device == "mps" and not torch.backends.mps.is_available():
         pytest.skip("Metal unavailable")
-    from inferix.native_qwen3 import NativeQwen3
+    from inferix.backends.native_qwen3 import NativeQwen3
 
     cfg = transformers.Qwen3Config(
         vocab_size=32, hidden_size=16, intermediate_size=32, num_hidden_layers=2,

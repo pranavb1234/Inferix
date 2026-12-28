@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from inferix.batching import BatchedRuntime, Sequence
 from inferix.config import ModelConfig
-from inferix.runtime import GenerationRequest
+from inferix.engine.batching import BatchedRuntime, Sequence
+from inferix.engine.runtime import GenerationRequest
 
 
 @pytest.mark.parametrize("device", ["cpu", "mps"])
@@ -15,7 +15,7 @@ def test_chunked_native_prefill_matches_full_prompt_with_mid_page_boundary(devic
     transformers = pytest.importorskip("transformers")
     if device == "mps" and not torch.backends.mps.is_available():
         pytest.skip("Metal unavailable")
-    from inferix.native_qwen3 import NativeQwen3
+    from inferix.backends.native_qwen3 import NativeQwen3
 
     cfg = transformers.Qwen3Config(
         vocab_size=32, hidden_size=16, intermediate_size=32, num_hidden_layers=2,
@@ -141,8 +141,8 @@ def test_mixed_forward_matches_separate_steps(device):
         not torch.backends.mps.is_available() or not hasattr(torch.mps, "compile_shader")
     ):
         pytest.skip("Metal shader compilation unavailable")
-    from inferix.native_qwen3 import NativeQwen3
-    from inferix.paged_cache import MetalPagePool
+    from inferix.backends.native_qwen3 import NativeQwen3
+    from inferix.cache.paged_cache import MetalPagePool
 
     cfg = transformers.Qwen3Config(
         vocab_size=64, hidden_size=32, intermediate_size=64, num_hidden_layers=2,

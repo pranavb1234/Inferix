@@ -1,4 +1,4 @@
-"""Experimental single-token paged attention for Qwen3 on Metal."""
+"""Reads KV pages directly during single-token Qwen3 decode on Metal."""
 
 from functools import lru_cache
 from types import SimpleNamespace

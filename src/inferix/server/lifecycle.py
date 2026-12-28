@@ -1,4 +1,4 @@
-"""Thread-safe request state tracking for the Inferix server."""
+"""Tracks request state and cancellation across the server and worker."""
 
 from dataclasses import dataclass, field
 from enum import Enum

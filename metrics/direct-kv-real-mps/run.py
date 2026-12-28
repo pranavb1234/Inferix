@@ -13,8 +13,8 @@ from urllib.request import urlopen
 import torch
 import uvicorn
 
-from inferix.app import create_app
 from inferix.config import ServerConfig
+from inferix.server.app import create_app
 
 sys.path.insert(0, str(Path.cwd() / "scripts"))
 from benchmark_prompts import send_prompt

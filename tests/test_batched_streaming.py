@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
-from inferix.app import create_app
-from inferix.batching import BatchedRuntime
 from inferix.config import ModelConfig
-from inferix.runtime import GenerationRequest, GenerationResult
+from inferix.engine.batching import BatchedRuntime
+from inferix.engine.runtime import GenerationRequest, GenerationResult
+from inferix.server.app import create_app
 
 
 def test_batched_sse_delivers_text_finish_reason_and_usage():

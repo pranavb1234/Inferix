@@ -3,7 +3,7 @@ from contextlib import nullcontext
 import pytest
 
 from inferix.config import ModelConfig
-from inferix.runtime import ChatMessage, GenerationRequest, QwenRuntime
+from inferix.engine.runtime import ChatMessage, GenerationRequest, QwenRuntime
 
 
 class FakeBatch(dict):

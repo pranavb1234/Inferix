@@ -1,4 +1,4 @@
-"""Prompt-lookup drafts and greedy verification."""
+"""Finds prompt-lookup drafts and verifies them against greedy predictions."""
 
 
 def lookup_draft(history: list[int], limit: int) -> list[int]:

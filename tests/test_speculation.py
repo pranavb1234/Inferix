@@ -3,10 +3,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from inferix.batching import BatchedRuntime, Sequence
 from inferix.config import ModelConfig
-from inferix.runtime import GenerationRequest
-from inferix.speculation import lookup_draft, verified_tokens
+from inferix.engine.batching import BatchedRuntime, Sequence
+from inferix.engine.runtime import GenerationRequest
+from inferix.engine.speculation import lookup_draft, verified_tokens
 
 
 def test_lookup_and_greedy_verification():
@@ -59,7 +59,8 @@ def test_speculative_cache_keeps_accepted_tokens_and_discards_rejected_tokens(de
                 5: [(expected[5][1] + 1) % config.vocab_size, 1, 2],
             }
             monkeypatch.setattr(
-                "inferix.batching.lookup_draft", lambda history, limit: drafts.pop(history[0], [])
+                "inferix.engine.batching.lookup_draft",
+                lambda history, limit: drafts.pop(history[0], []),
             )
             sequences = [Sequence(request, Future(), lambda: None) for request in requests]
             assert all(runtime._prefill(sequence) for sequence in sequences)

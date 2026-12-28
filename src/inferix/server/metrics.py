@@ -1,11 +1,11 @@
-"""Persistent baseline metric recording."""
+"""Writes finalized request metrics to a JSONL file."""
 
 import json
 from pathlib import Path
 from threading import Lock
 from typing import Optional
 
-from inferix.lifecycle import RequestRecord
+from inferix.server.lifecycle import RequestRecord
 
 
 class MetricsRecorder:

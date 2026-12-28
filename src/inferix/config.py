@@ -1,4 +1,4 @@
-"""Configuration objects for the Inferix server."""
+"""Defines the shared model and server configuration dataclasses."""
 
 from dataclasses import dataclass
 from typing import Optional

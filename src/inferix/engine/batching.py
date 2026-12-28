@@ -1,4 +1,4 @@
-"""Continuous batching with per-request KV caches for the Qwen3 reference model."""
+"""Schedules continuous batches, mixed prefill, and KV-pressure recovery."""
 
 from collections import deque
 from collections.abc import Callable
@@ -9,11 +9,11 @@ from queue import Empty
 from threading import Condition, Event, Thread
 from typing import Any, Optional
 
-from inferix.cuda_decode import CudaDecode
-from inferix.paged_cache import IndexedPagePool, MetalPagePool, PagePool
-from inferix.prefix_cache import PrefixCache
-from inferix.runtime import GenerationRequest, GenerationResult, QwenRuntime, _resolve_device
-from inferix.speculation import lookup_draft, verified_tokens
+from inferix.backends.cuda_decode import CudaDecode
+from inferix.cache.paged_cache import IndexedPagePool, MetalPagePool, PagePool
+from inferix.cache.prefix_cache import PrefixCache
+from inferix.engine.runtime import GenerationRequest, GenerationResult, QwenRuntime, _resolve_device
+from inferix.engine.speculation import lookup_draft, verified_tokens
 
 MAX_CONTEXT = 4096
 PAGE_SIZE = 16
@@ -523,7 +523,7 @@ class BatchedRuntime(QwenRuntime):
         import torch
         from transformers import DynamicCache
 
-        from inferix.native_qwen3 import MixedBatchCache
+        from inferix.backends.native_qwen3 import MixedBatchCache
 
         if prompt.cancelled:
             self._complete(prompt, "cancelled")
